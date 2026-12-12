@@ -19,4 +19,4 @@ if [[ ! -f "$bootstrapper" ]]; then
 fi
 makensis "-DAPP_EXE=$build/yt-down.exe" "-DWEBVIEW2_LOADER=${loader[0]}" \
   "-DWEBVIEW2_BOOTSTRAPPER=$bootstrapper" \
-  "-DOUTPUT_EXE=$PWD/dist/YT-Down-1.0.0-1-windows-x64-setup.exe" packaging/windows.nsi
+  "-DOUTPUT_EXE=$PWD/dist/YT-Down-1.1.0-1-windows-x64-setup.exe" packaging/windows.nsi

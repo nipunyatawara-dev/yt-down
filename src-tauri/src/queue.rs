@@ -1,6 +1,7 @@
 use crate::{
     dependencies, media,
     model::{Job, Queue, Status, Video},
+    progress::Transfer,
 };
 use std::{
     path::PathBuf,
@@ -17,6 +18,8 @@ use tokio::{
 struct Progress<'a> {
     id: &'a str,
     progress: f64,
+    received: u64,
+    estimated: bool,
     speed: &'a str,
     eta: &'a str,
 }
@@ -28,6 +31,8 @@ pub struct Engine {
     pub metadata: Mutex<Option<Video>>,
     pub lookup: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     pub wake: Notify,
+    pub closing: std::sync::atomic::AtomicBool,
+    pub stopped: Notify,
     pub cancel: Mutex<Option<String>>,
     pub path: PathBuf,
     pub dialog_open: std::sync::atomic::AtomicBool,
@@ -49,6 +54,8 @@ impl Engine {
             metadata: Mutex::new(None),
             lookup: Mutex::new(None),
             wake: Notify::new(),
+            closing: false.into(),
+            stopped: Notify::new(),
             cancel: Mutex::new(None),
             path,
             dialog_open: false.into(),
@@ -87,6 +94,8 @@ impl Engine {
                         Progress {
                             id: &job.id,
                             progress: job.progress,
+                            received: job.received,
+                            estimated: job.estimated,
                             speed: &job.speed,
                             eta: &job.eta,
                         },
@@ -108,13 +117,18 @@ impl Engine {
         loop {
             let next = {
                 let mut queue = self.queue.lock().unwrap();
-                if queue.paused {
+                if queue.paused || self.closing.load(std::sync::atomic::Ordering::Acquire) {
                     None
                 } else {
                     let job = queue.jobs.iter_mut().find(|j| j.status == Status::Queued);
                     let result = job.map(|job| {
                         job.status = Status::Downloading;
                         job.error = None;
+                        job.progress = 0.0;
+                        job.received = 0;
+                        job.estimated = false;
+                        job.speed.clear();
+                        job.eta.clear();
                         job.clone()
                     });
                     if result.is_some() {
@@ -128,24 +142,47 @@ impl Engine {
             };
             if let Some(job) = next {
                 let result = self.download(&app, &job).await;
-                self.update(&app, &job.id, true, |item| {
+                let notice = {
+                    let mut queue = self.queue.lock().unwrap();
+                    let closing = self.closing.load(std::sync::atomic::Ordering::Acquire);
+                    // Active jobs cannot be removed by Clear Finished.
+                    let item = queue
+                        .jobs
+                        .iter_mut()
+                        .find(|item| item.id == job.id)
+                        .unwrap();
                     item.speed.clear();
                     item.eta.clear();
-                    match result {
+                    item.status = match result {
                         Ok(()) => {
-                            item.status = Status::Completed;
                             item.progress = 100.0;
+                            Status::Completed
                         }
-                        Err(error) if error == "Canceled" => {
-                            item.status = Status::Canceled;
-                        }
+                        Err(_) if closing => Status::Queued,
+                        Err(error) if error == "Canceled" => Status::Canceled,
                         Err(error) => {
-                            item.status = Status::Failed;
                             item.error = Some(error);
+                            Status::Failed
                         }
+                    };
+                    let outcome = item.status.clone();
+                    let notice = crate::notifications::finished(&mut queue, &job, outcome);
+                    queue.reset_pause_if_idle();
+                    if let Err(error) = self.save(&queue) {
+                        let _ = app.emit("app-error", error);
                     }
-                });
-                *self.cancel.lock().unwrap() = None;
+                    *self.cancel.lock().unwrap() = None;
+                    let _ = app.emit("queue-changed", &*queue);
+                    if closing {
+                        self.stopped.notify_one();
+                        None
+                    } else {
+                        notice
+                    }
+                };
+                if let Some((title, body)) = notice {
+                    crate::notifications::send(&app, title, body);
+                }
             } else {
                 self.wake.notified().await;
             }
@@ -179,6 +216,7 @@ impl Engine {
                 .ok_or("Could not read download errors.")?,
         )
         .lines();
+        let mut transfer = Transfer::default();
         let mut out_done = false;
         let mut err_done = false;
         let mut errors = std::collections::VecDeque::new();
@@ -186,7 +224,7 @@ impl Engine {
         loop {
             tokio::select! {
                 line = stdout.next_line(), if !out_done => match line {
-                    Ok(Some(line)) => self.progress_line(app, job, &line),
+                    Ok(Some(line)) => self.progress_line(app, job, &mut transfer, &line),
                     Ok(None) => out_done = true,
                     Err(error) => { errors.push_back(error.to_string()); out_done = true; }
                 },
@@ -202,7 +240,7 @@ impl Engine {
                     }
                     if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
                         // Drain the final filepath/progress lines after process exit.
-                        while let Ok(Some(line)) = stdout.next_line().await { self.progress_line(app, job, &line); }
+                        while let Ok(Some(line)) = stdout.next_line().await { self.progress_line(app, job, &mut transfer, &line); }
                         while let Ok(Some(line)) = stderr.next_line().await { if errors.len() >= 30 { errors.pop_front(); } errors.push_back(line); }
                         if status.success() { return Ok(()); }
                         return Err(media::readable_error(&errors.into_iter().collect::<Vec<_>>().join("\n")));
@@ -212,64 +250,20 @@ impl Engine {
         }
     }
 
-    fn progress_line(&self, app: &AppHandle, job: &Job, line: &str) {
-        if let Some(json) = line.strip_prefix("__PROGRESS__") {
-            if let Ok(value) = serde_json::from_str::<serde_json::Value>(json) {
-                self.update(app, &job.id, false, |item| {
-                    let downloaded = value["downloaded_bytes"].as_f64().unwrap_or(0.0);
-                    let total = value["total_bytes"]
-                        .as_f64()
-                        .or_else(|| value["total_bytes_estimate"].as_f64())
-                        .unwrap_or(0.0);
-                    item.progress = if total > 0.0 {
-                        (downloaded / total * 100.0).clamp(0.0, 100.0)
-                    } else {
-                        0.0
-                    };
-                    item.speed = value["speed"]
-                        .as_f64()
-                        .map(format_speed)
-                        .unwrap_or_default();
-                    item.eta = value["eta"]
-                        .as_f64()
-                        .map(|s| format!("{}:{:02}", s as u64 / 60, s as u64 % 60))
-                        .unwrap_or_default();
-                    if value["status"] == "finished" {
-                        item.speed.clear();
-                        item.eta.clear();
-                        item.status = Status::Processing;
-                    } else {
-                        item.status = Status::Downloading;
-                    }
-                });
+    fn progress_line(&self, app: &AppHandle, job: &Job, transfer: &mut Transfer, line: &str) {
+        if let Some(plan) = line.strip_prefix("__PLAN__") {
+            transfer.plan(plan);
+        } else if let Some((id, json)) = line
+            .strip_prefix("__PROGRESS__")
+            .and_then(|s| s.split_once('\t'))
+        {
+            if let Ok(value) = serde_json::from_str(json) {
+                self.update(app, &job.id, false, |item| transfer.apply(item, id, &value));
             }
         } else if let Some(path) = line.strip_prefix("__FILE__") {
             self.update(app, &job.id, true, |item| item.output = Some(path.into()));
-        } else if line.starts_with("[Merger]")
-            || line.starts_with("[ExtractAudio]")
-            || line.starts_with("[EmbedSubtitle]")
-            || line.starts_with("[SubtitlesConvertor]")
-        {
-            self.update(app, &job.id, false, |item| {
-                item.status = Status::Processing;
-                item.speed.clear();
-                item.eta.clear();
-            });
         }
     }
-}
-
-fn format_speed(bytes: f64) -> String {
-    let (amount, unit) = if bytes >= 1_000_000_000.0 {
-        (bytes / 1_000_000_000.0, "GB")
-    } else if bytes >= 1_000_000.0 {
-        (bytes / 1_000_000.0, "MB")
-    } else if bytes >= 1_000.0 {
-        (bytes / 1_000.0, "KB")
-    } else {
-        (bytes, "B")
-    };
-    format!("{amount:.1} {unit}/s")
 }
 
 async fn terminate_tree(child: &mut tokio::process::Child) {
@@ -317,6 +311,8 @@ mod tests {
             folder: "test".into(),
             status: Status::Processing,
             progress: 70.0,
+            received: 0,
+            estimated: false,
             speed: "fast".into(),
             eta: "1".into(),
             error: None,

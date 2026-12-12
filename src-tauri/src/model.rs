@@ -88,6 +88,10 @@ pub struct Job {
     pub folder: String,
     pub status: Status,
     pub progress: f64,
+    #[serde(default)]
+    pub received: u64,
+    #[serde(default)]
+    pub estimated: bool,
     pub speed: String,
     pub eta: String,
     pub error: Option<String>,
@@ -99,12 +103,28 @@ pub struct Job {
 pub struct Queue {
     pub jobs: Vec<Job>,
     pub paused: bool,
+    #[serde(default)]
+    pub staged: bool,
+    #[serde(default = "notifications_default")]
+    pub notifications: bool,
+    #[serde(default)]
+    pub batch: Batch,
     pub folder: String,
     pub setup_complete: bool,
     #[serde(default)]
     pub video_container: VideoContainer,
     #[serde(default)]
     pub video_codec: VideoCodec,
+}
+
+fn notifications_default() -> bool {
+    true
+}
+
+#[derive(Default, Clone, Debug, Serialize, Deserialize)]
+pub struct Batch {
+    pub saved: usize,
+    pub failed: usize,
 }
 
 impl Default for Queue {
@@ -116,6 +136,9 @@ impl Default for Queue {
         Self {
             jobs: vec![],
             paused: false,
+            staged: false,
+            notifications: true,
+            batch: Batch::default(),
             folder: folder.to_string_lossy().into(),
             setup_complete: false,
             video_container: VideoContainer::default(),
@@ -134,14 +157,20 @@ impl Job {
 }
 
 impl Queue {
-    pub fn reset_pause_if_idle(&mut self) {
-        if !self.jobs.iter().any(|j| {
+    pub fn has_work(&self) -> bool {
+        self.jobs.iter().any(|j| {
             matches!(
                 j.status,
                 Status::Queued | Status::Downloading | Status::Processing
             )
-        }) {
+        })
+    }
+
+    pub fn reset_pause_if_idle(&mut self) {
+        if !self.has_work() {
             self.paused = false;
+            self.staged = false;
+            self.batch = Batch::default();
         }
     }
 

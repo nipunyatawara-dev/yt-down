@@ -1,7 +1,7 @@
 //! AppKit owns the menu bar item, anchoring, popover chrome, and dismissal.
 //! Tauri's hidden window only hosts the IPC-enabled webview during creation.
 use objc2::rc::Retained;
-use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadOnly};
+use objc2::{define_class, msg_send, sel, ClassType, DefinedClass, MainThreadOnly};
 use objc2_app_kit::{
     NSApplication, NSAutoresizingMaskOptions, NSImage, NSPopover, NSPopoverBehavior, NSStatusBar,
     NSStatusItem, NSViewController, NSWindow,
@@ -18,6 +18,7 @@ struct MenuBar {
     item: Retained<NSStatusItem>,
     popover: Retained<NSPopover>,
     _target: Retained<StatusTarget>,
+    _notifications: Retained<NotificationDelegate>,
 }
 
 define_class!(
@@ -104,11 +105,17 @@ pub fn install(app: &tauri::AppHandle) -> tauri::Result<()> {
         button.setTarget(Some(&target));
         button.setAction(Some(sel!(togglePopover:)));
     }
+    let delegate = NotificationDelegate::new();
+    if has_bundle() {
+        UNUserNotificationCenter::currentNotificationCenter()
+            .setDelegate(Some(objc2::runtime::ProtocolObject::from_ref(&*delegate)));
+    }
     MENU_BAR.with(|state| {
         *state.borrow_mut() = Some(MenuBar {
             item,
             popover,
             _target: target,
+            _notifications: delegate,
         })
     });
     Ok(())
@@ -159,7 +166,17 @@ pub fn resize(app: &tauri::AppHandle, height: f64) {
     });
 }
 
+// UserNotifications requires an app bundle. A plain cargo run has no bundle.
+fn has_bundle() -> bool {
+    objc2_foundation::NSBundle::mainBundle()
+        .bundleIdentifier()
+        .is_some()
+}
+
 pub fn request_notification_permission(app: &tauri::AppHandle) {
+    if !has_bundle() {
+        return;
+    }
     use block2::RcBlock;
     use objc2::runtime::Bool;
     use objc2_foundation::NSError;
@@ -177,39 +194,61 @@ pub fn request_notification_permission(app: &tauri::AppHandle) {
         );
 }
 
-pub fn notify_missing(app: &tauri::AppHandle, message: String) {
+use objc2_user_notifications::{
+    UNNotification, UNNotificationPresentationOptions, UNUserNotificationCenter,
+    UNUserNotificationCenterDelegate,
+};
+
+// Show native banners even while the popover is key. Notification Center
+// holds a weak reference, so the menu bar owns this delegate.
+define_class!(
+    #[unsafe(super = NSObject)]
+    struct NotificationDelegate;
+    unsafe impl NSObjectProtocol for NotificationDelegate {}
+    unsafe impl UNUserNotificationCenterDelegate for NotificationDelegate {
+        #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
+        fn present(
+            &self,
+            _center: &UNUserNotificationCenter,
+            _notification: &UNNotification,
+            completion: &block2::DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
+        ) {
+            completion
+                .call((UNNotificationPresentationOptions::Banner
+                    | UNNotificationPresentationOptions::List,));
+        }
+    }
+);
+impl NotificationDelegate {
+    fn new() -> Retained<Self> {
+        unsafe { msg_send![Self::class(), new] }
+    }
+}
+
+pub fn notify(title: &'static str, message: String) {
+    if !has_bundle() {
+        return;
+    }
     use block2::RcBlock;
     use objc2::runtime::Bool;
     use objc2_foundation::{NSError, NSString};
     use objc2_user_notifications::{
         UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest,
-        UNUserNotificationCenter,
     };
-    let app = app.clone();
     let completion = RcBlock::new(move |granted: Bool, error: *mut NSError| {
         if !granted.as_bool() || !error.is_null() {
-            let _ = app.emit("app-error", format!("{message} Enable YT Down notifications in System Settings to receive system alerts."));
             return;
         }
         let content = UNMutableNotificationContent::new();
-        content.setTitle(ns_string!("YT Down needs a dependency"));
+        content.setTitle(&NSString::from_str(title));
         content.setBody(&NSString::from_str(&message));
         let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
-            ns_string!("missing-download-tools"),
+            &NSString::from_str(&uuid::Uuid::new_v4().to_string()),
             &content,
             None,
         );
-        let report_app = app.clone();
-        let delivered = RcBlock::new(move |error: *mut NSError| {
-            if !error.is_null() {
-                let _ = report_app.emit(
-                    "app-error",
-                    "macOS could not deliver the missing-tool notification.",
-                );
-            }
-        });
         UNUserNotificationCenter::currentNotificationCenter()
-            .addNotificationRequest_withCompletionHandler(&request, Some(&delivered));
+            .addNotificationRequest_withCompletionHandler(&request, None);
     });
     UNUserNotificationCenter::currentNotificationCenter()
         .requestAuthorizationWithOptions_completionHandler(
