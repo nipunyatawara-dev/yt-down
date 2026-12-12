@@ -29,7 +29,6 @@ dmgbuild.build_dmg(str(args.output.resolve()), "YT Down", settings={
     "show_toolbar": False,
     "show_pathbar": False,
     "show_sidebar": False,
-    "hide_extensions": ["YT Down.app"],
     "default_view": "icon-view",
     "include_icon_view_settings": True,
     "include_list_view_settings": False,
