@@ -137,11 +137,11 @@
                   </svg>
                 </button>
               </div>
-              <p id="link-hint" class="small">
+              <p id="link-hint" class="small" role="status">
                 Choose a video quality, MP3, or subtitles.
               </p>
             </form>
-            <div id="metadata-loading" class="loading" hidden>
+            <div id="metadata-loading" class="loading" role="status" hidden>
               <span class="spinner"></span><span>Loading video…</span>
             </div>
             <section id="video-card" class="video-card" hidden>
@@ -149,7 +149,10 @@
                 <img id="thumbnail" alt="" />
                 <div>
                   <h2 id="video-title"></h2>
-                  <p id="video-byline"></p>
+                  <p id="video-byline">
+                    <span id="video-channel"></span
+                    ><span id="video-duration"></span>
+                  </p>
                 </div>
                 <button
                   id="clear-video"
@@ -229,7 +232,16 @@
         </button>
       </footer>
     </div>
-    <div id="toast" role="status" hidden></div>
+    <div id="toast" hidden>
+      <span id="toast-message" role="status" tabindex="0"></span>
+      <button
+        id="dismiss-toast"
+        class="icon-button"
+        aria-label="Dismiss message"
+      >
+        ×
+      </button>
+    </div>
     <script src="app.js"></script>
   </body>
 </html>

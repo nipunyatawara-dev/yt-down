@@ -3,7 +3,6 @@ use crate::{
     model::{Job, Queue, Status, Video},
 };
 use std::{
-    collections::HashMap,
     path::PathBuf,
     process::Stdio,
     sync::{Arc, Mutex},
@@ -14,11 +13,20 @@ use tokio::{
     sync::Notify,
 };
 
+#[derive(Clone, serde::Serialize)]
+struct Progress<'a> {
+    id: &'a str,
+    progress: f64,
+    speed: &'a str,
+    eta: &'a str,
+}
+
 pub struct Engine {
     pub dependencies: Mutex<Option<Vec<dependencies::Dependency>>>,
     pub first_launch: bool,
     pub queue: Mutex<Queue>,
-    pub metadata: Mutex<HashMap<String, Video>>,
+    pub metadata: Mutex<Option<Video>>,
+    pub lookup: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     pub wake: Notify,
     pub cancel: Mutex<Option<String>>,
     pub path: PathBuf,
@@ -34,14 +42,12 @@ impl Engine {
             Err(e) => return Err(format!("Could not open the saved queue: {e}")),
         };
         queue.recover();
-        if !queue.jobs.iter().any(|job| job.status == Status::Queued) {
-            queue.paused = false;
-        }
         Ok(Arc::new(Self {
             first_launch: !queue.setup_complete,
             dependencies: Mutex::new(None),
             queue: Mutex::new(queue),
-            metadata: Mutex::new(HashMap::new()),
+            metadata: Mutex::new(None),
+            lookup: Mutex::new(None),
             wake: Notify::new(),
             cancel: Mutex::new(None),
             path,
@@ -71,9 +77,25 @@ impl Engine {
     fn update(&self, app: &AppHandle, id: &str, save: bool, f: impl FnOnce(&mut Job)) {
         if let Ok(mut queue) = self.queue.lock() {
             if let Some(job) = queue.jobs.iter_mut().find(|j| j.id == id) {
+                let previous = job.status.clone();
                 f(job);
+                // Keep transitions and persisted changes on the full snapshot
+                // path. Ordinary ticks only update the active progress bar.
+                if !save && previous == job.status {
+                    let _ = app.emit(
+                        "job-progress",
+                        Progress {
+                            id: &job.id,
+                            progress: job.progress,
+                            speed: &job.speed,
+                            eta: &job.eta,
+                        },
+                    );
+                    return;
+                }
             }
             if save {
+                queue.reset_pause_if_idle();
                 if let Err(error) = self.save(&queue) {
                     let _ = app.emit("app-error", error);
                 }
@@ -213,6 +235,8 @@ impl Engine {
                         .map(|s| format!("{}:{:02}", s as u64 / 60, s as u64 % 60))
                         .unwrap_or_default();
                     if value["status"] == "finished" {
+                        item.speed.clear();
+                        item.eta.clear();
                         item.status = Status::Processing;
                     } else {
                         item.status = Status::Downloading;
@@ -304,5 +328,13 @@ mod tests {
         assert!(restored.paused);
         assert_eq!(restored.jobs[0].status, Status::Queued);
         assert!(restored.jobs[0].speed.is_empty());
+        restored.reset_pause_if_idle();
+        assert!(restored.paused);
+        restored.jobs[0].status = Status::Downloading;
+        restored.reset_pause_if_idle();
+        assert!(restored.paused);
+        restored.jobs[0].status = Status::Completed;
+        restored.reset_pause_if_idle();
+        assert!(!restored.paused);
     }
 }

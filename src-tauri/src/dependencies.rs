@@ -90,62 +90,47 @@ fn find_in_package(folder: &Path, executable: &str, depth: u8) -> Option<PathBuf
 }
 
 pub async fn scan() -> Vec<Dependency> {
-    let specs = [
-        (
-            "yt-dlp",
-            "--version",
-            true,
-            "Video information and downloads",
-        ),
-        (
-            "ffmpeg",
-            "-version",
-            true,
-            "4K audio merging, MP3, and subtitles",
-        ),
-        (
-            "ffprobe",
-            "-version",
-            true,
-            "Media inspection for conversion",
-        ),
-        ("deno", "--version", true, "YouTube JavaScript challenges"),
-    ];
-    let mut results = vec![];
-    for (name, flag, required, purpose) in specs {
-        let path = find(name);
-        let version = if let Some(path) = &path {
-            match tokio::time::timeout(
-                std::time::Duration::from_secs(8),
-                command(path).arg(flag).kill_on_drop(true).output(),
-            )
-            .await
-            {
-                Ok(Ok(output)) if output.status.success() => Some(
-                    String::from_utf8_lossy(&output.stdout)
-                        .lines()
-                        .next()
-                        .unwrap_or("Installed")
-                        .to_string(),
-                ),
-                _ => None,
-            }
-        } else {
-            None
-        };
-        results.push(Dependency {
-            name: name.into(),
-            version,
-            path: path.map(|p| p.to_string_lossy().into()),
-            required,
-            purpose: purpose.into(),
-        });
+    let (downloader, ffmpeg, ffprobe, deno) = tokio::join!(
+        probe("yt-dlp", "--version", "Video information and downloads"),
+        probe("ffmpeg", "-version", "Audio merging, MP3, and subtitles"),
+        probe("ffprobe", "-version", "Media inspection for conversion"),
+        probe("deno", "--version", "YouTube JavaScript challenges"),
+    );
+    vec![downloader, ffmpeg, ffprobe, deno]
+}
+
+async fn probe(name: &str, flag: &str, purpose: &str) -> Dependency {
+    let path = find(name);
+    let version = if let Some(path) = &path {
+        match tokio::time::timeout(
+            std::time::Duration::from_secs(8),
+            command(path).arg(flag).kill_on_drop(true).output(),
+        )
+        .await
+        {
+            Ok(Ok(output)) if output.status.success() => Some(
+                String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .next()
+                    .unwrap_or("Installed")
+                    .to_string(),
+            ),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    Dependency {
+        name: name.into(),
+        version,
+        path: path.map(|p| p.to_string_lossy().into()),
+        required: true,
+        purpose: purpose.into(),
     }
-    results
 }
 
 pub fn downloader() -> Result<Command, String> {
-    let path = find("yt-dlp").ok_or("yt-dlp is missing. Open Setup to check dependencies.")?;
+    let path = find("yt-dlp").ok_or("yt-dlp is missing. Open Settings to check download tools.")?;
     let mut cmd = command(path);
     // Ignore machine-wide configuration so a shell user's settings cannot change app behavior.
     cmd.args([

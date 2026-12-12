@@ -102,13 +102,22 @@ fn resize_panel(app: tauri::AppHandle, height: f64) {
 
 #[tauri::command]
 async fn inspect_video(url: String, state: State<'_, Arc<Engine>>) -> Result<Video, String> {
+    // Only one link is editable. Replacing the sender cancels the old
+    // fetch, whose child process is configured with kill_on_drop.
+    let (sender, mut canceled) = tokio::sync::oneshot::channel();
+    *state.lookup.lock().unwrap() = Some(sender);
     let codec = state.queue.lock().unwrap().video_codec;
-    let video = media::fetch(&url, codec).await?;
-    let mut cache = state.metadata.lock().unwrap();
-    if cache.len() >= 20 {
-        cache.clear();
+    let video = tokio::select! {
+        _ = &mut canceled => return Err("Link changed.".into()),
+        result = media::fetch(&url, codec) => result?,
+    };
+    // A second request can start between the select and the cache write.
+    let mut lookup = state.lookup.lock().unwrap();
+    if canceled.try_recv() != Err(tokio::sync::oneshot::error::TryRecvError::Empty) {
+        return Err("Link changed.".into());
     }
-    cache.insert(video.id.clone(), video.clone());
+    *state.metadata.lock().unwrap() = Some(video.clone());
+    *lookup = None;
     Ok(video)
 }
 
@@ -119,12 +128,13 @@ fn enqueue(
     video_id: String,
     format: String,
     subtitle_id: Option<String>,
-) -> Result<Queue, String> {
+) -> Result<(), String> {
     let video = state
         .metadata
         .lock()
         .unwrap()
-        .get(&video_id)
+        .as_ref()
+        .filter(|video| video.id == video_id)
         .cloned()
         .ok_or("Load the video again before downloading.")?;
     let quality_label = match format.as_str() {
@@ -156,7 +166,7 @@ fn enqueue(
         return Err("Video codec settings changed. Load the link again before downloading.".into());
     }
     let previous = queue.clone();
-    let job = Job {
+    let mut job = Job {
         id: uuid::Uuid::new_v4().to_string(),
         video,
         format,
@@ -171,16 +181,16 @@ fn enqueue(
         error: None,
         output: None,
     };
+    job.discard_choices();
     queue.jobs.push(job);
     if let Err(error) = state.save(&queue) {
         *queue = previous;
         return Err(format!("Could not save the queue: {error}"));
     }
-    let result = queue.clone();
     drop(queue);
     state.publish(&app);
     state.wake.notify_one();
-    Ok(result)
+    Ok(())
 }
 
 #[tauri::command]
@@ -189,7 +199,7 @@ fn queue_action(
     state: State<Arc<Engine>>,
     action: String,
     id: Option<String>,
-) -> Result<Queue, String> {
+) -> Result<(), String> {
     let mut queue = state.queue.lock().unwrap();
     let previous = queue.clone();
     let mut cancel = None;
@@ -245,6 +255,7 @@ fn queue_action(
             }
         }
     }
+    queue.reset_pause_if_idle();
     if let Err(error) = state.save(&queue) {
         *queue = previous;
         return Err(error);
@@ -252,11 +263,10 @@ fn queue_action(
     if let Some(id) = cancel {
         *state.cancel.lock().unwrap() = Some(id);
     }
-    let result = queue.clone();
     drop(queue);
     state.publish(&app);
     state.wake.notify_one();
-    Ok(result)
+    Ok(())
 }
 
 #[tauri::command]
@@ -265,7 +275,7 @@ fn save_preferences(
     state: State<Arc<Engine>>,
     container: VideoContainer,
     codec: VideoCodec,
-) -> Result<Queue, String> {
+) -> Result<(), String> {
     let mut queue = state.queue.lock().unwrap();
     let previous = queue.clone();
     queue.video_container = container;
@@ -274,10 +284,9 @@ fn save_preferences(
         *queue = previous;
         return Err(error);
     }
-    let result = queue.clone();
     drop(queue);
     state.publish(&app);
-    Ok(result)
+    Ok(())
 }
 
 #[tauri::command]
