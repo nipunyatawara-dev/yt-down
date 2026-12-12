@@ -17,6 +17,8 @@ let savingPreferences = false;
 let platform = "macos";
 let toastTimer;
 let pasteTimer;
+let activeJob = null;
+const defaultHint = "Choose a video quality, MP3, or subtitles.";
 let keyboardInput = false;
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 function animateEntry(node, origin = "center top") {
@@ -46,18 +48,24 @@ const jobNodes = new Map();
 
 function toast(message, error = false) {
   clearTimeout(toastTimer);
-  $("toast").textContent = String(message);
+  $("toast-message").textContent = String(message);
   $("toast").classList.toggle("error", error);
+  $("toast").inert = false;
   $("toast").hidden = false;
+  $("toast-message").scrollTop = 0;
   requestAnimationFrame(() => $("toast").classList.add("visible"));
-  $("toast").onmouseenter = () => clearTimeout(toastTimer);
-  $("toast").onmouseleave = () => {
-    toastTimer = setTimeout(hideToast, 2500);
+  $("toast").onfocusin = $("toast").onmouseenter = () =>
+    clearTimeout(toastTimer);
+  $("toast").onfocusout = $("toast").onmouseleave = () => {
+    clearTimeout(toastTimer);
+    if (!$("toast").matches(":focus-within, :hover"))
+      toastTimer = setTimeout(hideToast, 2500);
   };
   toastTimer = setTimeout(hideToast, error ? 8000 : 3500);
 }
 function hideToast() {
   $("toast").classList.remove("visible");
+  $("toast").inert = true;
 }
 function report(error) {
   toast(error, true);
@@ -69,6 +77,8 @@ function element(tag, className, text) {
   return node;
 }
 function duration(seconds) {
+  if (!seconds || seconds < 0) return "";
+  if (seconds < 60) return `${Math.ceil(seconds)} sec`;
   const minutes = Math.floor(seconds / 60);
   return minutes >= 60
     ? `${Math.floor(minutes / 60)}h ${minutes % 60}m`
@@ -90,6 +100,7 @@ function size(bytes) {
 function resetVideo() {
   video = null;
   $("video-card").hidden = true;
+  $("link-hint").textContent = defaultHint;
   $("thumbnail").removeAttribute("src");
 }
 function updateDownloadButton() {
@@ -111,38 +122,46 @@ function updateDownloadButton() {
     !format ||
     savingPreferences ||
     (format === "subtitles" && !$("subtitle").value);
-  $("output-note").textContent =
-    format === "mp3"
+  $("quality").title = $("quality").selectedOptions[0]?.text || "";
+  $("subtitle").title = $("subtitle").selectedOptions[0]?.text || "";
+  $("output-note").textContent = !format
+    ? "Choose Automatic in Settings to see other codecs."
+    : format === "mp3"
       ? "MP3 audio"
       : format === "subtitles"
         ? "SRT subtitles"
         : `${(queue.videoContainer || "mp4").toUpperCase()} video${video?.videoCodec === "av1" ? " · AV1" : ""}`;
   const sub = video?.subtitles.find((s) => s.id === $("subtitle").value);
-  $("subtitle-note").textContent = sub
-    ? sub.automatic
-      ? "Auto-generated · SRT"
-      : "Creator-provided · SRT"
-    : video && !video.subtitles.length
-      ? "No subtitles are available for this video."
-      : "";
+  $("subtitle-note").textContent =
+    format === "subtitles" && !sub
+      ? "Select a language to continue."
+      : sub
+        ? sub.automatic
+          ? "Auto-generated · SRT"
+          : "Creator-provided · SRT"
+        : video && !video.subtitles.length
+          ? "No subtitles are available for this video."
+          : "";
 }
 async function inspect() {
   const url = $("url").value.trim();
-  if (!url) return;
+  if (!url || $("inspect").disabled) return;
   clearTimeout(pasteTimer);
   const current = ++request;
   resetVideo();
+  hideToast();
   $("metadata-loading").hidden = false;
   $("inspect").disabled = true;
-  $("link-hint").textContent = "Loading available formats and languages…";
+  $("link-hint").hidden = true;
   try {
     const result = await invoke("inspect_video", { url });
     if (current !== request) return;
     video = result;
     $("video-title").textContent = video.title;
     $("video-title").title = video.title;
-    $("video-byline").textContent =
-      `${video.channel} · ${duration(video.duration)}`;
+    $("video-channel").textContent = video.channel;
+    $("video-channel").title = video.channel;
+    $("video-duration").textContent = duration(video.duration);
     if (video.thumbnail) {
       $("thumbnail").src = video.thumbnail;
       $("thumbnail").hidden = false;
@@ -163,10 +182,7 @@ async function inspect() {
     });
     if (video.qualities.length) $("quality").append(videoGroup);
     else {
-      const unavailable = new Option(
-        "AV1 unavailable · change codec in Settings",
-        "",
-      );
+      const unavailable = new Option("AV1 unavailable", "");
       unavailable.disabled = true;
       unavailable.selected = true;
       $("quality").append(unavailable);
@@ -196,6 +212,7 @@ async function inspect() {
       );
       $("subtitle").append(group);
     }
+    $("subtitle").disabled = !video.subtitles.length;
     $("video-card").hidden = false;
     animateEntry($("video-card"));
     $("link-hint").textContent = "Select a format and optional subtitles.";
@@ -208,6 +225,7 @@ async function inspect() {
     }
   } finally {
     if (current === request) {
+      $("link-hint").hidden = false;
       $("metadata-loading").hidden = true;
       $("inspect").disabled = false;
     }
@@ -216,23 +234,25 @@ async function inspect() {
 
 async function addDownload() {
   if (!video || adding) return;
+  const selection = video;
   adding = true;
   updateDownloadButton();
   try {
-    queue = await invoke("enqueue", {
+    await invoke("enqueue", {
       videoId: video.id,
       format: $("quality").value,
       subtitleId: $("subtitle").value || null,
     });
-    ++request;
-    resetVideo();
-    $("url").value = "";
-    $("link-hint").textContent = "Added to queue. Paste another link.";
-    renderQueue();
-    $("url").focus();
-    toast(
-      queue.paused ? "Added to your paused queue." : "Added to your queue.",
-    );
+    // A new paste can arrive while the previous job is being saved.
+    if (video === selection) {
+      ++request;
+      resetVideo();
+      $("url").value = "";
+      $("link-hint").textContent = queue.paused
+        ? "Added to queue. Click Resume to start."
+        : "Added to queue. Paste another link.";
+      $("url").focus();
+    }
   } catch (error) {
     report(error);
   } finally {
@@ -242,8 +262,7 @@ async function addDownload() {
 }
 async function queueAction(action, id = null) {
   try {
-    queue = await invoke("queue_action", { action, id });
-    renderQueue();
+    await invoke("queue_action", { action, id });
   } catch (error) {
     report(error);
   }
@@ -259,10 +278,16 @@ function createJobNode(job) {
   const node = element("article", "job");
   const top = element("div", "job-top");
   const number = element("span", "job-number");
-  const info = element("div", "job-info");
-  const title = element("div", "job-title", job.video.title);
+  const info = element("button", "job-info");
+  info.setAttribute("aria-expanded", "false");
+  info.onclick = () => {
+    const expanded = info.getAttribute("aria-expanded") === "true";
+    info.setAttribute("aria-expanded", String(!expanded));
+    updateQueueEdges();
+  };
+  const title = element("span", "job-title", job.video.title);
   title.title = job.video.title;
-  const detail = element("div", "job-detail");
+  const detail = element("span", "job-detail");
   info.append(title, detail);
   const actions = element("div", "job-actions");
   top.append(number, info, actions);
@@ -295,17 +320,44 @@ function createJobNode(job) {
     status: null,
   };
 }
+function renderProgress(row, job) {
+  const processing = job.status === "processing";
+  row.fill.style.transform = `scaleX(${job.progress / 100})`;
+  if (processing) row.track.removeAttribute("aria-valuenow");
+  else row.track.setAttribute("aria-valuenow", Math.floor(job.progress));
+  row.percent.textContent = processing
+    ? "Processing…"
+    : `${Math.floor(job.progress)}%`;
+  row.speed.textContent = processing
+    ? ""
+    : [job.speed, job.eta ? `${job.eta} left` : ""].filter(Boolean).join(" · ");
+}
+
+// A partial row at either edge should look scrollable. Remove the fade
+// at the actual boundary and while navigating the list with the keyboard.
+function updateQueueEdges() {
+  const list = $("queue");
+  const remaining = list.scrollHeight - list.clientHeight - list.scrollTop;
+  list.classList.toggle("more-above", list.scrollTop > 1);
+  list.classList.toggle("more-below", remaining > 1);
+}
+$("queue").addEventListener("scroll", updateQueueEdges, { passive: true });
+new ResizeObserver(updateQueueEdges).observe($("queue"));
+
 function renderQueue() {
   const active = queue.jobs.find((j) =>
     ["downloading", "processing"].includes(j.status),
   );
+  activeJob = active;
   const pending = queue.jobs.filter((j) => j.status === "queued");
   const finished = queue.jobs.filter((j) =>
     ["completed", "failed", "canceled"].includes(j.status),
   );
   $("queue-count").textContent = pending.length + (active ? 1 : 0);
   $("activity").textContent = active
-    ? "Downloading"
+    ? active.status === "processing"
+      ? "Processing"
+      : "Downloading"
     : queue.paused
       ? "Paused"
       : "";
@@ -313,13 +365,18 @@ function renderQueue() {
   $("activity").classList.toggle("running", !!active);
   $("pause").hidden = !active && !pending.length;
   $("pause").textContent = queue.paused ? "Resume" : "Pause";
-  $("pause").title =
-    "Pause holds the next download. The current download keeps running.";
+  $("pause").title = queue.paused
+    ? "Resume waiting downloads"
+    : "Pause after the current download";
   $("clear-history").hidden = !finished.length;
   $("queue-description").textContent = queue.paused
-    ? "Queue paused. Resume when you’re ready."
+    ? active
+      ? "The queue will pause after this download."
+      : "Resume to start waiting downloads."
     : active
-      ? `${pending.length} waiting · Downloading one at a time`
+      ? pending.length
+        ? `${pending.length} waiting · One at a time`
+        : "No other downloads waiting."
       : "Downloads run one at a time.";
   $("empty").hidden = queue.jobs.length > 0;
   $("choose-folder").textContent = queue.folder.replace(
@@ -345,6 +402,7 @@ function renderQueue() {
       jobNodes.delete(id);
     }
   }
+  let waiting = 0;
   ordered.forEach((job, index) => {
     const isNew = !jobNodes.has(job.id);
     if (isNew) jobNodes.set(job.id, createJobNode(job));
@@ -360,19 +418,25 @@ function renderQueue() {
           ? "!"
           : job.status === "canceled"
             ? "−"
-            : pending.indexOf(job) + 1;
-    row.detail.textContent = `${job.qualityLabel}${!["mp3", "subtitles"].includes(job.format) ? ` · ${(job.container || "mkv").toUpperCase()}${job.video.videoCodec === "av1" ? " · AV1" : ""}` : ""}${job.subtitle ? ` · ${job.subtitle.name}` : ""}${job.status === "queued" ? " · Waiting" : job.status === "completed" ? " · Saved" : job.status === "failed" ? " · Failed" : job.status === "canceled" ? " · Canceled" : ""}`;
-    row.progress.hidden = !running;
-    row.progress.classList.toggle("processing", job.status === "processing");
-    row.fill.style.transform = `scaleX(${job.progress / 100})`;
-    row.track.setAttribute("aria-valuenow", Math.round(job.progress));
-    row.percent.textContent =
-      job.status === "processing"
-        ? "Finishing · merging or converting…"
-        : `${Math.floor(job.progress)}%`;
-    row.speed.textContent = [job.speed, job.eta ? `${job.eta} left` : ""]
+            : ++waiting;
+    const videoFormat = !["mp3", "subtitles"].includes(job.format);
+    row.detail.textContent = [
+      {
+        queued: "Waiting",
+        completed: "Saved",
+        failed: "Failed",
+        canceled: "Canceled",
+      }[job.status],
+      job.qualityLabel,
+      videoFormat && (job.container || "mkv").toUpperCase(),
+      videoFormat && job.video.videoCodec === "av1" && "AV1",
+      job.subtitle?.name,
+    ]
       .filter(Boolean)
       .join(" · ");
+    row.progress.hidden = !running;
+    row.progress.classList.toggle("processing", job.status === "processing");
+    if (running) renderProgress(row, job);
     row.error.hidden = !job.error;
     row.error.textContent = job.error || "";
     if (row.status !== job.status) {
@@ -400,10 +464,15 @@ function renderQueue() {
       }
       row.status = job.status;
     }
+    if (job.status === "queued") {
+      row.actions.children[0].disabled = waiting === 1;
+      row.actions.children[1].disabled = waiting === pending.length;
+    }
     if ($("queue").children[index] !== row.node)
       $("queue").insertBefore(row.node, $("queue").children[index] || null);
     if (isNew) animateEntry(row.node);
   });
+  updateQueueEdges();
   updateDownloadButton();
 }
 function renderPreferences() {
@@ -426,11 +495,14 @@ async function savePreferences() {
   $("default-codec").disabled = true;
   updateDownloadButton();
   try {
-    queue = await invoke("save_preferences", {
+    await invoke("save_preferences", {
       container: $("default-container").value,
       codec: $("default-codec").value,
     });
-    if (codecChanged && video) await inspect();
+    if (codecChanged && (video || !$("metadata-loading").hidden)) {
+      $("inspect").disabled = false;
+      void inspect();
+    }
     toast("Download preferences saved.");
   } catch (error) {
     report(error);
@@ -510,17 +582,22 @@ $("link-form").addEventListener("submit", (event) => {
   event.preventDefault();
   inspect();
 });
-$("url").addEventListener("input", () => {
+$("dismiss-toast").onclick = hideToast;
+$("thumbnail").onerror = () => {
+  $("thumbnail").hidden = true;
+};
+$("url").addEventListener("input", (event) => {
   ++request;
   $("metadata-loading").hidden = true;
   $("inspect").disabled = false;
   clearTimeout(pasteTimer);
   resetVideo();
-  $("link-hint").textContent = "Choose a video quality, MP3, or subtitles.";
-});
-$("url").addEventListener("paste", () => {
-  clearTimeout(pasteTimer);
-  pasteTimer = setTimeout(inspect, 350);
+  $("link-hint").hidden = false;
+  hideToast();
+  // The input event follows paste, so schedule the lookup after invalidation.
+  if (event.inputType === "insertFromPaste") {
+    pasteTimer = setTimeout(inspect, 250);
+  }
 });
 $("clear-video").onclick = () => {
   ++request;
@@ -586,6 +663,11 @@ async function start() {
     queue = event.payload;
     renderQueue();
   });
+  await listen("job-progress", ({ payload }) => {
+    if (activeJob?.id !== payload.id) return;
+    Object.assign(activeJob, payload);
+    renderProgress(jobNodes.get(payload.id), activeJob);
+  });
   await listen("app-error", (event) => report(event.payload));
   await listen("dependencies-checked", (event) =>
     renderDependencies(event.payload),
@@ -602,6 +684,7 @@ async function start() {
   platform = initial.platform;
   $("app-version").textContent = initial.versionLabel;
   document.body.dataset.platform = platform;
+  if (platform === "windows") $("open-folder").title = "Open in File Explorer";
   if (initial.dependencies) renderDependencies(initial.dependencies);
   if (initial.firstLaunch) showSetup();
   else showDownloads();

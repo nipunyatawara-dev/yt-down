@@ -193,7 +193,7 @@ pub fn download_args(job: &Job) -> Vec<String> {
         "--fragment-retries",
         "5",
         "--progress-template",
-        "download:__PROGRESS__%(progress)j",
+        "download:__PROGRESS__%(progress.{status,downloaded_bytes,total_bytes,total_bytes_estimate,speed,eta})j",
         "--print",
         "after_move:__FILE__%(filepath)s",
         "-P",

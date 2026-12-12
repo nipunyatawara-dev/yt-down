@@ -124,9 +124,30 @@ impl Default for Queue {
     }
 }
 
+impl Job {
+    // The chosen format and subtitle are stored directly on the job. The
+    // other options can include hundreds of translations and are never reused.
+    pub fn discard_choices(&mut self) {
+        self.video.qualities = Vec::new();
+        self.video.subtitles = Vec::new();
+    }
+}
+
 impl Queue {
+    pub fn reset_pause_if_idle(&mut self) {
+        if !self.jobs.iter().any(|j| {
+            matches!(
+                j.status,
+                Status::Queued | Status::Downloading | Status::Processing
+            )
+        }) {
+            self.paused = false;
+        }
+    }
+
     pub fn recover(&mut self) {
         for job in &mut self.jobs {
+            job.discard_choices();
             if matches!(job.status, Status::Downloading | Status::Processing) {
                 job.status = Status::Queued;
                 job.speed.clear();
@@ -134,5 +155,6 @@ impl Queue {
                 self.paused = true;
             }
         }
+        self.reset_pause_if_idle();
     }
 }

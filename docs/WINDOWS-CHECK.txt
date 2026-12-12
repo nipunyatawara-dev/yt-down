@@ -1,0 +1,23 @@
+Open the existing yt-down checkout on my Windows machine. Check git status,
+fetch origin, and fast-forward the windows branch if safe. Preserve my local
+work. Keep the resizable desktop window, taskbar entry and native frame.
+
+Run npm ci and npm run dev with Rust, the Visual Studio C++ tools and WebView2.
+Use a temporary download folder. Check the following in the actual Windows app.
+
+1. At 420 × 600 and 520 × 780, check light and dark mode plus 125% and 150%
+   display scaling. The folder, footer, action buttons and focused controls
+   should remain accessible. Expand a long queue title with Enter.
+2. Paste a public YouTube video you may download. Verify one automatic lookup,
+   then quickly replace the link. Only the latest video should be selectable.
+3. Queue a short MP4, an MP3 and a captioned video's SRT. Check progress,
+   audio, subtitle contents, one-at-a-time execution, and the cleared input.
+   Pause, reorder, resume, cancel the last waiting item and retry. Verify
+   subsequent jobs can start. Minimize during a transfer and reopen.
+4. Check Settings, saved folder, Show in folder, missing-tool feedback and
+   restart recovery. Restore the original download folder after the check.
+
+If you reproduce an issue, fix only the Windows-specific code on windows.
+Run the local Windows build with npm run build:windows and report the results,
+any outstanding issues and the output path. Do not change the macos branch,
+publish a release or run GitHub Actions.
