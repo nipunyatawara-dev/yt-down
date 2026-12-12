@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "YT Down",
-  "version": "1.1.0+1",
+  "version": "1.1.0+2",
   "identifier": "dev.nipunyatawara.ytdown",
   "build": {
     "frontendDist": "../ui"
@@ -13,12 +13,12 @@
         "label": "main",
         "title": "YT Down",
         "width": 520,
-        "height": 780,
+        "height": 536,
         "minWidth": 420,
-        "minHeight": 600,
+        "minHeight": 440,
         "visible": true,
         "resizable": true,
-        "decorations": true,
+        "decorations": false,
         "skipTaskbar": false,
         "alwaysOnTop": false,
         "center": true

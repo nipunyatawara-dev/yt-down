@@ -3,5 +3,5 @@
   "identifier": "main-window",
   "description": "Local app event listeners for queue and panel updates",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "core:window:allow-start-dragging"]
 }

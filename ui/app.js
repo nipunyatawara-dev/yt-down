@@ -494,7 +494,7 @@ function renderPreferences() {
   if (!savingPreferences) {
     $("default-container").value = queue.videoContainer || "mp4";
     $("default-codec").value = queue.videoCodec || "auto";
-    $("notifications").checked = queue.notifications !== false;
+    $("notifications").checked = queue.notifications ?? platform !== "windows";
   }
 }
 async function savePreferences() {
@@ -502,6 +502,7 @@ async function savePreferences() {
   const codecChanged =
     $("default-codec").value !== (queue.videoCodec || "auto");
   savingPreferences = true;
+  updateSetup();
   $("default-container").disabled = true;
   $("default-codec").disabled = true;
   $("notifications").disabled = true;
@@ -512,6 +513,11 @@ async function savePreferences() {
       codec: $("default-codec").value,
       notifications: $("notifications").checked,
     });
+    queue.videoContainer = $("default-container").value;
+    queue.videoCodec = $("default-codec").value;
+    queue.notifications = $("notifications").checked;
+    if (guided() && currentPage === "alerts" && queue.notifications)
+      settingsPage("general");
     if (codecChanged && (video || !$("metadata-loading").hidden)) {
       $("inspect").disabled = false;
       void inspect();
@@ -520,6 +526,7 @@ async function savePreferences() {
     report(error);
   } finally {
     savingPreferences = false;
+    updateSetup();
     $("default-container").disabled = false;
     $("default-codec").disabled = false;
     $("notifications").disabled = false;
@@ -528,14 +535,86 @@ async function savePreferences() {
   }
 }
 const pages = document.querySelectorAll("#settings-pages button");
-function settingsPage(id) {
+const steps = ["tools", "alerts", "general"];
+let currentPage;
+let installing = false;
+let scanning = false;
+let finishing = false;
+let advanceTimer;
+let refreshTimer;
+let autoAdvance = false;
+const guided = () => onboarding && platform === "windows";
+const toolsReady = () =>
+  deps.length && deps.every((d) => !d.required || d.version);
+const viewingTools = () => !$("setup").hidden && currentPage === "tools";
+
+function settingsPage(id, back = false) {
+  currentPage = id;
+  autoAdvance = guided() && id === "tools" && !back;
   for (const button of pages) {
     const selected = button.dataset.page === id;
     button.setAttribute("aria-pressed", String(selected));
     $(button.dataset.page).hidden = !selected;
   }
+  $("settings-pages").hidden = $("continue").hidden = guided();
+  $("steps").hidden = $("step-count").hidden = !guided();
+  $("guide").hidden = !guided() || id === "tools";
+  $("setup-title").textContent = "Settings";
+  if (guided()) {
+    const step = steps.indexOf(id);
+    $("step-count").textContent = `Step ${step + 1} of 3`;
+    [...$("steps").children].forEach((item, index) => {
+      item.setAttribute("aria-current", index === step ? "step" : "false");
+      item.classList.toggle("past", index < step);
+    });
+    $("setup-title").textContent = [
+      "Download tools",
+      "Desktop notifications",
+      "Download defaults",
+    ][step];
+    $("guide").textContent = [
+      "",
+      "Choose whether to get alerts. Next keeps your current setting.",
+      "Choose where to save downloads, the video format and the codec. You can pick the quality for each video on the main screen.",
+    ][step];
+    $("guide-next").textContent = id === "general" ? "Finish" : "Next";
+    $("guide-back").hidden = step === 0;
+    $("setup-title").focus({ preventScroll: true });
+  }
   document.querySelector("main").scrollTop = 0;
+  updateSetup();
   animateEntry($(id));
+  if (platform === "windows" && startupReady && id === "tools" && !installing)
+    void scan(true);
+}
+
+function updateSetup() {
+  const busy = scanning || installing;
+  $("rescan").disabled = $("install-tools").disabled = busy;
+  $("copy-powershell").disabled = installing;
+  for (const button of pages) button.disabled = installing;
+  $("run-setup").hidden = platform !== "windows" || onboarding || installing;
+  $("continue").disabled =
+    installing || savingPreferences || (onboarding && !toolsReady());
+  $("guide-actions").hidden =
+    !guided() || (currentPage === "tools" && (autoAdvance || !toolsReady()));
+  $("guide-next").disabled = $("guide-back").disabled =
+    savingPreferences || finishing || busy;
+  clearTimeout(advanceTimer);
+  if (viewingTools() && autoAdvance && toolsReady() && !busy) {
+    advanceTimer = setTimeout(() => settingsPage("alerts"), 800);
+  }
+  clearTimeout(refreshTimer);
+  if (
+    platform === "windows" &&
+    viewingTools() &&
+    !document.hidden &&
+    !busy &&
+    deps.length &&
+    !toolsReady()
+  ) {
+    refreshTimer = setTimeout(() => scan(true), 10000);
+  }
 }
 for (const button of pages)
   button.onclick = () => settingsPage(button.dataset.page);
@@ -543,70 +622,141 @@ function showSetup(page = "general") {
   $("settings-button").hidden = true;
   $("setup").hidden = false;
   $("downloads").hidden = true;
-  $("continue").disabled =
-    onboarding && (!deps.length || deps.some((d) => d.required && !d.version));
-  settingsPage(page);
   renderPreferences();
+  settingsPage(page);
 }
 function showDownloads() {
+  document.querySelector("main").scrollTop = 0;
   $("settings-button").hidden = false;
   $("setup").hidden = true;
   $("downloads").hidden = false;
+  updateSetup();
   renderQueue();
 }
 function renderDependencies(results) {
+  const changed = JSON.stringify(deps) !== JSON.stringify(results);
   deps = results;
-  $("dependencies").replaceChildren();
-  deps.forEach((dep) => {
-    const row = element("div", "dependency");
-    const state = element(
-      "span",
-      `dependency-state${dep.version ? "" : " missing"}`,
-      dep.version ? "✓" : "!",
-    );
-    const info = element("div", "dependency-info");
-    info.append(element("strong", "", dep.name), element("p", "", dep.purpose));
-    const shortVersion = dep.version?.match(/\d+\.\d+(?:\.\d+)?/)?.[0];
-    const version = element(
-      "span",
-      "dependency-version",
-      dep.version ? shortVersion || "Installed" : "Missing",
-    );
-    version.title = dep.path
-      ? `${dep.version}\n${dep.path}`
-      : "Install this tool, then check again.";
-    row.append(state, info, version);
-    $("dependencies").append(row);
-  });
+  if (changed) $("manual-commands").hidden = true;
+  if (changed || !startupReady) {
+    $("dependencies").replaceChildren();
+    deps.forEach((dep) => {
+      const row = element("div", "dependency");
+      const state = element(
+        "span",
+        `dependency-state${dep.version ? "" : " missing"}`,
+        dep.version ? "✓" : "!",
+      );
+      state.setAttribute("aria-hidden", "true");
+      const info = element("div", "dependency-info");
+      info.append(
+        element("strong", "", dep.name),
+        element("p", "", dep.purpose),
+      );
+      const shortVersion = dep.version?.match(/\d+\.\d+(?:\.\d+)?/)?.[0];
+      const version = element(
+        "span",
+        "dependency-version",
+        dep.version
+          ? shortVersion || "Installed"
+          : dep.path
+            ? "Can’t run"
+            : "Missing",
+      );
+      version.title = dep.path
+        ? `${dep.version || "Version check failed"}\n${dep.path}`
+        : "Install this tool, then check again.";
+      row.append(state, info, version);
+      $("dependencies").append(row);
+    });
+  }
   const missing = deps.filter((d) => d.required && !d.version);
-  $("install-help").hidden = !missing.length;
-  $("continue").disabled = onboarding && missing.length > 0;
+  const windows = platform === "windows";
+  $("install-help").hidden = windows || !missing.length;
+  $("install-tools").hidden = $("win-install").hidden =
+    !windows || !missing.length;
+  $("install-command").textContent = "brew install yt-dlp ffmpeg deno";
   $("setup-description").textContent = missing.length
-    ? "Restore the missing tools to continue downloading."
+    ? windows
+      ? missing.some((d) => d.path)
+        ? "Some tools couldn’t start. Check their paths or reinstall them."
+        : "Install the missing tools here or use PowerShell."
+      : "Restore the missing tools to continue downloading."
     : "All download tools are installed.";
   $("dependency-warning").hidden = !missing.length;
   $("dependency-warning").textContent =
-    `Missing ${missing.map((d) => d.name).join(", ")} · Open Settings`;
-  $("install-command").textContent =
-    platform === "windows"
-      ? "winget install --id yt-dlp.yt-dlp -e\nwinget install --id Gyan.FFmpeg -e\nwinget install --id DenoLand.Deno -e"
-      : "brew install yt-dlp ffmpeg deno";
+    `Unavailable: ${missing.map((d) => d.name).join(", ")} · Open Settings`;
+  if (!missing.length) installStatus("");
+  updateSetup();
 }
-async function scan() {
-  $("rescan").disabled = true;
-  $("continue").disabled = onboarding;
-  $("dependencies").replaceChildren(
-    element("div", "loading", "Checking installed tools…"),
-  );
+
+function installStatus(message, error = false) {
+  $("install-status").textContent = message;
+  $("install-status").hidden = !message;
+  $("install-status").classList.toggle("error", error);
+  if (message && viewingTools())
+    $("install-status").scrollIntoView({ block: "nearest" });
+}
+async function scan(quiet = false) {
+  if (scanning || installing) return;
+  scanning = true;
+  if (!quiet) {
+    $("rescan").textContent = "Checking…";
+    installStatus("");
+  }
+  updateSetup();
   try {
     renderDependencies(await invoke("scan_dependencies"));
   } catch (error) {
-    $("dependencies").textContent = "Could not check dependencies.";
-    report(error);
+    if (!quiet) report(error);
   } finally {
-    $("rescan").disabled = false;
+    scanning = false;
+    $("rescan").textContent = "Check again";
+    updateSetup();
   }
 }
+
+$("copy-powershell").onclick = async () => {
+  try {
+    const commands = await invoke("install_commands");
+    if (!commands) return;
+    try {
+      await navigator.clipboard.writeText(commands);
+      toast("Commands copied. Paste them into PowerShell.");
+    } catch {
+      $("manual-commands").textContent = commands;
+      $("manual-commands").hidden = false;
+    }
+  } catch (error) {
+    report(error);
+  }
+};
+$("install-tools").onclick = async () => {
+  if (scanning || installing) return;
+  installing = true;
+  installStatus("Checking installed tools…");
+  $("install-tools").textContent = "Installing…";
+  updateSetup();
+  try {
+    await invoke("install_dependencies");
+    installStatus("");
+  } catch (error) {
+    installStatus(String(error), true);
+  } finally {
+    installing = false;
+    $("install-tools").textContent = "Install missing tools";
+    updateSetup();
+  }
+};
+$("run-setup").onclick = () => {
+  onboarding = true;
+  showSetup("tools");
+};
+$("guide-back").onclick = () =>
+  settingsPage(steps[steps.indexOf(currentPage) - 1], true);
+$("guide-next").onclick = () => {
+  if (currentPage === "general") return finishSetup();
+  settingsPage(steps[steps.indexOf(currentPage) + 1]);
+};
 $("link-form").addEventListener("submit", (event) => {
   event.preventDefault();
   if (links.length) addLinks();
@@ -759,8 +909,12 @@ async function pin(action) {
   }
 }
 $("pin").onclick = () => pin("pin");
-$("rescan").onclick = scan;
-$("continue").onclick = async () => {
+$("rescan").onclick = () => scan();
+$("continue").onclick = finishSetup;
+async function finishSetup() {
+  if (finishing || savingPreferences || installing) return;
+  finishing = true;
+  updateSetup();
   try {
     if (onboarding) await invoke("complete_setup");
     onboarding = false;
@@ -769,8 +923,11 @@ $("continue").onclick = async () => {
     $("url").focus();
   } catch (error) {
     report(error);
+  } finally {
+    finishing = false;
+    updateSetup();
   }
-};
+}
 $("copy-command").onclick = () =>
   navigator.clipboard
     .writeText($("install-command").textContent)
@@ -780,6 +937,49 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && platform === "macos")
     invoke("dismiss").catch(report);
 });
+function setupWindow() {
+  document
+    .querySelector(".topbar")
+    .setAttribute("data-tauri-drag-region", "deep");
+  document
+    .querySelector(".header-actions")
+    .setAttribute("data-tauri-drag-region", "false");
+  $("caption-buttons").hidden = false;
+  $("footer-quit").hidden = true;
+  $("win-minimize").onclick = () =>
+    invoke("window_action", { action: "tray" }).catch(report);
+  $("win-close").onclick = confirmClose;
+  const maximize = $("win-maximize");
+  async function updateMaximize(action) {
+    try {
+      const full = await invoke("window_action", { action });
+      maximize.classList.toggle("restore", full);
+      maximize.title = full ? "Restore down" : "Maximize";
+      maximize.setAttribute("aria-label", maximize.title);
+    } catch (error) {
+      report(error);
+    }
+  }
+  maximize.onclick = () => updateMaximize("maximize");
+  void updateMaximize("maximized");
+  let resizeTimer;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => updateMaximize("maximized"), 100);
+  });
+  const refresh = () => {
+    if (
+      startupReady &&
+      !document.hidden &&
+      deps.length &&
+      (viewingTools() || !toolsReady())
+    )
+      void scan(true);
+    else updateSetup();
+  };
+  window.addEventListener("focus", refresh);
+  document.addEventListener("visibilitychange", refresh);
+}
 async function start() {
   await listen("queue-changed", (event) => {
     queue = event.payload;
@@ -791,6 +991,9 @@ async function start() {
     renderProgress(jobNodes.get(payload.id), activeJob);
   });
   await listen("confirm-close", confirmClose);
+  await listen("tool-install-progress", ({ payload }) => {
+    if (installing) installStatus(payload);
+  });
   await listen("app-error", (event) => report(event.payload));
   await listen("dependencies-checked", (event) =>
     renderDependencies(event.payload),
@@ -814,13 +1017,17 @@ async function start() {
   document.body.dataset.platform = platform;
   if (platform === "windows") {
     $("open-folder").title = "Open in File Explorer";
+    setupWindow();
     $("pin").hidden = false;
     void pin("state");
   }
   onboarding = initial.firstLaunch;
-  if (initial.dependencies) renderDependencies(initial.dependencies);
-  if (onboarding) showSetup("tools");
-  else showDownloads();
+  if (initial.dependencies || deps.length)
+    renderDependencies(initial.dependencies || deps);
+  if (onboarding) {
+    renderQueue();
+    showSetup("tools");
+  } else showDownloads();
   startupReady = true;
   if (platform === "macos") {
     let lastHeight = 0;

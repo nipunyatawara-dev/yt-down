@@ -14,7 +14,7 @@ YT Down is a small desktop downloader built with Rust. On **macOS**, it lives in
 
 ## Download
 
-The links below are for the published **1.0 (1)** release. The source branches contain **1.1 (1)** for local preview.
+The links below are for the published **1.0 (1)** release. The local previews are **1.1 (2)** for Windows and **1.1 (1)** for macOS.
 
 | Your computer | Download |
 | --- | --- |
@@ -52,7 +52,7 @@ Video downloads preserve the chosen source video quality without re-encoding. MP
 
 ## Getting started
 
-1. **Install the download tools** using the command for your platform below. YT Down checks for them on first launch.
+1. **Set up the download tools.** YT Down checks for them on first launch. See the platform instructions below.
 2. **Paste a YouTube link.** Review the title and thumbnail, then choose a quality, MP3, or subtitles only.
 3. **Click Download.** The link field clears, ready for the next item. Files go to your chosen folder, with `Downloads/YT Down` as the initial destination.
 
@@ -68,21 +68,29 @@ brew install yt-dlp ffmpeg deno
 
 **Windows · WinGet**
 
+In the Windows 1.1 (2) preview, choose **Install missing tools** to run WinGet in the app. This accepts the WinGet source and package agreements. To install manually, choose **Copy PowerShell commands** and paste them into PowerShell. Both options cover only missing or unusable tools. FFmpeg includes ffprobe.
+
+YT Down checks again after installation and when you return to Tools. You can leave PowerShell open. If WinGet is unavailable, install or update App Installer in Microsoft Store.
+
+Setup continues to **Notifications** once all tools work. New installations start with alerts off. Turn them on or choose **Next** to keep them off. Review your folder, format and codec in **Downloads**, then choose **Finish**. To revisit the guide, use **Settings → Tools → Run setup**.
+
+For a full manual installation, run these commands in PowerShell.
+
 ```powershell
 winget install --id yt-dlp.yt-dlp -e
 winget install --id Gyan.FFmpeg -e
 winget install --id DenoLand.Deno -e
 ```
 
-Restart YT Down after installation. FFmpeg supplies ffprobe. If Homebrew or WinGet is unavailable, install the tools from their official project distributions and add their executable folders to PATH.
+On older versions, restart YT Down after installation. If Homebrew or WinGet is unavailable, install the tools from their official project distributions and add their executable folders to PATH.
 
-After setup, dependency checks run in the background. Missing tools produce an in-app warning and a system notification, subject to your OS notification settings. Open **Settings → Tools → Check Again** to recheck them yourself.
+After setup, dependency checks run in the background. Missing tools produce an in-app warning and, if enabled, a system notification. Open **Settings → Tools → Check Again** to recheck them yourself.
 
 ### Using the queue
 
-In **1.1 (1)**, use **Download** to start a single item or **Add to Queue** to prepare several. Paste multiple links together, one per line, for the best available quality with your current codec and no subtitles. Paste each separately to customize formats or captions. Click **Start Queue** to download in order. Adding items during a run appends them to that queue.
+In **1.1**, use **Download** to start a single item or **Add to Queue** to prepare several. Paste multiple links together, one per line, for the best available quality with your current codec and no subtitles. Paste each separately to customize formats or captions. Click **Start Queue** to download in order. Adding items during a run appends them to that queue.
 
-**Pause** holds the next download while the current item finishes. Closing the Mac popover keeps downloads running. On Windows, use the pin to stay above other apps. Minimize to the tray and click the tray icon or open YT Down again to restore it. Confirming Quit stops the active download and preserves pending work for the next launch.
+**Pause** holds the next download while the current item finishes. Closing the Mac popover keeps downloads running. On Windows, drag the title bar to move the window and use the pin to stay above other apps. The 1.1 (2) preview keeps the same window size as you switch pages. Minimize to the tray and click the tray icon or open YT Down again to restore it. Confirming Quit stops the active download and preserves pending work for the next launch.
 
 **Settings → Notifications** controls native desktop alerts. Single downloads get one alert. In a queue, videos of 15 minutes or longer get individual completion alerts. Shorter videos share the queue summary. If the last video is long, its title appears in the summary.
 

@@ -1,8 +1,10 @@
 use serde::Serialize;
 use std::{
+    collections::HashMap,
     env,
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::Stdio,
+    sync::{LazyLock, Mutex},
 };
 use tokio::process::Command;
 
@@ -24,15 +26,21 @@ pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     cmd
 }
 
+static VERIFIED: LazyLock<Mutex<HashMap<String, PathBuf>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
 pub fn find(name: &str) -> Option<PathBuf> {
-    let executable = if cfg!(windows) {
-        format!("{name}.exe")
-    } else {
-        name.into()
-    };
+    let cached = VERIFIED.lock().unwrap().get(name).cloned();
+    cached
+        .filter(|p| p.is_file())
+        .or_else(|| candidates(name).into_iter().next())
+}
+
+fn candidates(name: &str) -> Vec<PathBuf> {
     let mut folders: Vec<PathBuf> = env::var_os("PATH")
         .map(|p| env::split_paths(&p).collect())
         .unwrap_or_default();
+    #[cfg(not(windows))]
     folders.extend([
         PathBuf::from("/opt/homebrew/bin"),
         PathBuf::from("/usr/local/bin"),
@@ -45,48 +53,14 @@ pub fn find(name: &str) -> Option<PathBuf> {
             home.join("scoop/shims"),
         ]);
     }
-    if let Some(local) = env::var_os("LOCALAPPDATA") {
-        let local = PathBuf::from(local);
-        folders.extend([
-            local.join("Microsoft/WinGet/Links"),
-            local.join("Programs/yt-dlp"),
-            local.join(
-                "Microsoft/WinGet/Packages/DenoLand.Deno_Microsoft.Winget.Source_8wekyb3d8bbwe",
-            ),
-        ]);
-        // WinGet portable packages do not always create a Links entry.
-        if let Ok(packages) = std::fs::read_dir(local.join("Microsoft/WinGet/Packages")) {
-            for package in packages.flatten() {
-                if let Some(found) = find_in_package(&package.path(), &executable, 3) {
-                    return Some(found);
-                }
-            }
-        }
-    }
-    if let Some(data) = env::var_os("ProgramData") {
-        folders.push(PathBuf::from(data).join("chocolatey/bin"));
-    }
+    #[cfg(windows)]
+    return crate::windows_tools::candidates(name, folders);
+    #[cfg(not(windows))]
     folders
         .into_iter()
-        .map(|p| p.join(&executable))
-        .find(|p| p.is_file())
-}
-
-fn find_in_package(folder: &Path, executable: &str, depth: u8) -> Option<PathBuf> {
-    if folder.join(executable).is_file() {
-        return Some(folder.join(executable));
-    }
-    if depth == 0 {
-        return None;
-    }
-    for item in std::fs::read_dir(folder).ok()?.flatten() {
-        if item.file_type().ok()?.is_dir() {
-            if let Some(found) = find_in_package(&item.path(), executable, depth - 1) {
-                return Some(found);
-            }
-        }
-    }
-    None
+        .map(|p| p.join(name))
+        .filter(|p| p.is_file())
+        .collect()
 }
 
 pub async fn scan() -> Vec<Dependency> {
@@ -96,30 +70,46 @@ pub async fn scan() -> Vec<Dependency> {
         probe("ffprobe", "-version", "Media inspection for conversion"),
         probe("deno", "--version", "YouTube JavaScript challenges"),
     );
-    vec![downloader, ffmpeg, ffprobe, deno]
+    let tools = vec![downloader, ffmpeg, ffprobe, deno];
+    *VERIFIED.lock().unwrap() = tools
+        .iter()
+        .filter(|tool| tool.version.is_some())
+        .filter_map(|tool| Some((tool.name.clone(), PathBuf::from(tool.path.as_ref()?))))
+        .collect();
+    tools
 }
 
-async fn probe(name: &str, flag: &str, purpose: &str) -> Dependency {
-    let path = find(name);
-    let version = if let Some(path) = &path {
-        match tokio::time::timeout(
-            std::time::Duration::from_secs(8),
-            command(path).arg(flag).kill_on_drop(true).output(),
+async fn probe(name: &'static str, flag: &str, purpose: &str) -> Dependency {
+    let paths = tokio::task::spawn_blocking(move || candidates(name))
+        .await
+        .unwrap_or_default();
+    let mut path = paths.first().cloned();
+    let mut version = None;
+    for candidate in paths {
+        if let Ok(Ok(output)) = tokio::time::timeout(
+            std::time::Duration::from_secs(if cfg!(windows) { 20 } else { 8 }),
+            command(&candidate).arg(flag).kill_on_drop(true).output(),
         )
         .await
         {
-            Ok(Ok(output)) if output.status.success() => Some(
-                String::from_utf8_lossy(&output.stdout)
-                    .lines()
-                    .next()
-                    .unwrap_or("Installed")
-                    .to_string(),
-            ),
-            _ => None,
+            if output.status.success() {
+                let data = if output.stdout.is_empty() {
+                    &output.stderr
+                } else {
+                    &output.stdout
+                };
+                version = Some(
+                    String::from_utf8_lossy(data)
+                        .lines()
+                        .find(|line| !line.trim().is_empty())
+                        .unwrap_or("Installed")
+                        .to_string(),
+                );
+                path = Some(candidate);
+                break;
+            }
         }
-    } else {
-        None
-    };
+    }
     Dependency {
         name: name.into(),
         version,

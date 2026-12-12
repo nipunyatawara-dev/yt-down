@@ -1,0 +1,352 @@
+/* Keep Windows at one user-resizable size across setup, settings and the queue. */
+body[data-platform="windows"] {
+  font-family:
+    "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", sans-serif;
+  font-size: 14px;
+  -webkit-font-smoothing: auto;
+  --surface: #f6f6f6;
+  --secondary: #53565b;
+  --tertiary: #62666c;
+  --blue: #005fb8;
+  --accent: #005fb8;
+  --on-accent: white;
+  background: var(--surface);
+}
+@media (prefers-color-scheme: dark) {
+  body[data-platform="windows"] {
+    --surface: #202020;
+    --control: #393939;
+    --well: #2b2b2b;
+    --ink: #fafafa;
+    --secondary: #cbcbcb;
+    --tertiary: #b8b8b8;
+    --blue: #76caff;
+    --accent: #76caff;
+    --on-accent: #102433;
+  }
+}
+body[data-platform="windows"] #app {
+  background: var(--surface);
+}
+body[data-platform="windows"] :is(.topbar, footer) {
+  background: transparent;
+}
+body[data-platform="windows"] .topbar {
+  padding: 0 0 0 16px;
+  height: 42px;
+}
+body[data-platform="windows"] .brand {
+  font-size: 14px;
+  gap: 8px;
+}
+body[data-platform="windows"] .brand svg {
+  height: 19px;
+  width: 19px;
+  color: var(--blue);
+}
+body[data-platform="windows"] .header-actions {
+  gap: 2px;
+}
+body[data-platform="windows"] .header-actions .icon-button {
+  width: 34px;
+  height: 32px;
+  color: var(--ink);
+}
+body[data-platform="windows"] .header-actions #pin[aria-pressed="true"] {
+  color: var(--blue);
+}
+body[data-platform="windows"] .activity {
+  margin-inline-end: 8px;
+}
+#caption-buttons {
+  display: flex;
+  margin-left: 6px;
+}
+#caption-buttons button {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 42px;
+  background: transparent;
+  color: var(--ink);
+  border: 0;
+  outline-offset: -3px;
+  transition: background-color 110ms ease;
+}
+#caption-buttons svg {
+  stroke-width: 1.1;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+#caption-buttons button:hover {
+  background: var(--well);
+}
+#caption-buttons button:active {
+  background: var(--line);
+}
+#win-maximize:not(.restore) path,
+#win-maximize.restore rect {
+  display: none;
+}
+#caption-buttons #win-close:hover {
+  background: #c42b1c;
+  color: white;
+}
+#caption-buttons #win-close:active {
+  background: #a62418;
+}
+body[data-platform="windows"] main {
+  padding: 8px 16px 0;
+}
+body[data-platform="windows"] footer {
+  padding-inline: 16px;
+  font-size: 12px;
+}
+body[data-platform="windows"]
+  :is(
+    .primary,
+    .secondary,
+    .mini-button,
+    .field select,
+    #settings-pages button
+  ) {
+  font-size: 13px;
+  min-height: 32px;
+  font-weight: 500;
+}
+body[data-platform="windows"] :is(.primary, .mini-button.start) {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+body[data-platform="windows"]
+  :is(.primary, .secondary, .mini-button):enabled:hover {
+  filter: brightness(0.94);
+}
+body[data-platform="windows"] .field select {
+  padding-inline: 7px;
+  font-weight: 400;
+}
+body[data-platform="windows"] .link-input {
+  height: 37px;
+}
+body[data-platform="windows"] .field label {
+  width: 78px;
+}
+body[data-platform="windows"] .settings-group .field label,
+body[data-platform="windows"] .settings-location > span {
+  width: 98px;
+}
+body[data-platform="windows"]
+  :is(
+    input,
+    .field label,
+    .settings-location,
+    .notification-field,
+    .dependency-info strong,
+    h2,
+    .empty p,
+    .job-title
+  ) {
+  font-size: 14px;
+}
+body[data-platform="windows"]
+  :is(
+    .small,
+    .loading,
+    .dependency-info p,
+    .dependency-version,
+    .dependency-warning,
+    .activity,
+    .job-detail,
+    .progress-meta,
+    .job-number,
+    .job-error,
+    .empty span,
+    .folder-path,
+    .text-button,
+    .video-summary p,
+    .queue-heading h2 span,
+    #queue-description,
+    #choose-folder,
+    #toast,
+    #continue
+  ) {
+  font-size: 13px;
+}
+body[data-platform="windows"]
+  :is(h2, .dependency-info strong, .job-title, #continue) {
+  font-weight: 600;
+}
+body[data-platform="windows"] #downloads {
+  block-size: 100%;
+}
+body[data-platform="windows"] .queue-section {
+  background: var(--well);
+  min-height: 146px;
+  flex: 1 1 auto;
+}
+body[data-platform="windows"] .empty {
+  margin-block: auto;
+  padding: 10px 0;
+}
+body[data-platform="windows"] .folder-row {
+  padding: 5px 0 2px;
+}
+body[data-platform="windows"] #open-folder {
+  width: 26px;
+  height: 26px;
+}
+body[data-platform="windows"] #notifications:checked {
+  background: var(--accent);
+}
+body[data-platform="windows"] #notifications:checked::before {
+  background: var(--on-accent);
+}
+body[data-platform="windows"] #setup-title {
+  font-size: 18px;
+  line-height: 26px;
+  outline: none;
+}
+body[data-platform="windows"] .settings-header {
+  margin-bottom: 10px;
+}
+body[data-platform="windows"] .settings-section {
+  margin-bottom: 4px;
+}
+body[data-platform="windows"] .setup-actions {
+  padding: 0;
+  margin-top: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+body[data-platform="windows"] .dependency {
+  padding: 8px 12px;
+  gap: 10px;
+}
+body[data-platform="windows"] .dependency-state {
+  font-size: 15px;
+  text-align: center;
+  font-weight: 600;
+}
+body[data-platform="windows"] .dependency-state.missing {
+  color: #975300;
+}
+body[data-platform="windows"] .dependency-version {
+  max-width: 110px;
+  font-variant-numeric: tabular-nums;
+}
+body[data-platform="windows"] .dependency-list {
+  border: 1px solid var(--line);
+}
+body[data-platform="windows"] #settings-pages button[aria-pressed="true"] {
+  font-weight: 600;
+}
+body[data-platform="windows"] #continue {
+  min-width: 44px;
+}
+#step-count {
+  color: var(--secondary);
+  font-size: 13px;
+}
+#steps {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 13px;
+  padding: 0;
+  list-style: none;
+}
+#steps li {
+  flex: 1;
+  color: var(--secondary);
+  font-size: 13px;
+  padding: 3px 0 6px;
+  border-bottom: 3px solid var(--line);
+}
+#steps li[aria-current="step"] {
+  color: var(--blue);
+  font-weight: 600;
+  border-color: currentColor;
+}
+#steps li.past {
+  border-color: var(--blue);
+}
+#guide {
+  margin: 0 0 14px;
+  line-height: 1.5;
+  color: var(--secondary);
+}
+#guide-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 18px 0 8px;
+}
+#guide-actions button {
+  min-width: 80px;
+}
+#win-install {
+  margin-top: 12px;
+}
+#win-install .small {
+  margin-bottom: 4px;
+}
+#manual-commands {
+  font-size: 13px;
+  user-select: text;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#copy-powershell,
+#run-setup {
+  min-height: 26px;
+  color: var(--blue);
+}
+#run-setup {
+  margin-right: auto;
+}
+#install-status {
+  overflow-wrap: anywhere;
+  color: var(--blue);
+}
+#install-status.error {
+  color: var(--red);
+}
+#install-status:not(.error)::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 7px;
+  border: 2px solid var(--line);
+  border-top-color: var(--blue);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+@media (prefers-color-scheme: dark) {
+  body[data-platform="windows"] .dependency-state.missing {
+    color: #ffbe63;
+  }
+}
+@media (max-width: 465px) {
+  #caption-buttons button {
+    width: 38px;
+  }
+  body[data-platform="windows"] .activity {
+    display: none;
+  }
+  body[data-platform="windows"] .dependency {
+    padding-inline: 8px;
+    gap: 6px;
+  }
+  body[data-platform="windows"] .setup-actions button {
+    padding-inline: 7px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #install-status:not(.error)::before {
+    animation: none;
+  }
+  #caption-buttons button {
+    transition: none;
+  }
+}

@@ -9,6 +9,10 @@ mod progress;
 mod queue;
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+mod windows_tools;
+
+static TOOL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 use model::{Job, Queue, Status, Video, VideoCodec, VideoContainer};
 use queue::Engine;
@@ -29,11 +33,12 @@ struct Bootstrap {
 #[tauri::command]
 fn bootstrap(app: tauri::AppHandle, state: State<Arc<Engine>>) -> Bootstrap {
     let version = &app.package_info().version;
+    let queue = state.queue.lock().unwrap().clone();
     Bootstrap {
-        queue: state.queue.lock().unwrap().clone(),
+        first_launch: !queue.setup_complete,
+        queue,
         platform: std::env::consts::OS.into(),
         version_label: format!("{}.{} ({})", version.major, version.minor, version.build),
-        first_launch: state.first_launch,
         dependencies: state.dependencies.lock().unwrap().clone(),
     }
 }
@@ -51,13 +56,14 @@ async fn check_dependencies(
     engine: &Engine,
     background: bool,
 ) -> Result<Vec<dependencies::Dependency>, String> {
+    let _guard = TOOL_LOCK.lock().await;
     let result = dependencies::scan().await;
     let missing: Vec<_> = result
         .iter()
         .filter(|d| d.required && d.version.is_none())
         .map(|d| d.name.as_str())
         .collect();
-    if missing.is_empty() {
+    if !cfg!(windows) && missing.is_empty() {
         let mut queue = engine.queue.lock().unwrap();
         if !queue.setup_complete {
             let previous = queue.clone();
@@ -67,17 +73,68 @@ async fn check_dependencies(
                 return Err(error);
             }
         }
-    } else if background && engine.queue.lock().unwrap().notifications {
+    } else if !missing.is_empty() && background && engine.queue.lock().unwrap().notifications {
         notifications::send(
             app,
             "YT Down needs a dependency",
             format!("Missing {}. Open Settings → Tools.", missing.join(", ")),
         );
     }
-    *engine.dependencies.lock().unwrap() = Some(result.clone());
+    #[cfg(not(windows))]
     engine.publish(app);
-    let _ = app.emit("dependencies-checked", &result);
+    publish_tools(app, engine, &result);
     Ok(result)
+}
+
+fn publish_tools(app: &tauri::AppHandle, engine: &Engine, result: &[dependencies::Dependency]) {
+    *engine.dependencies.lock().unwrap() = Some(result.to_vec());
+    let _ = app.emit("dependencies-checked", result);
+}
+
+#[tauri::command]
+fn install_commands(state: State<Arc<Engine>>) -> String {
+    #[cfg(windows)]
+    {
+        let deps = state.dependencies.lock().unwrap();
+        windows_tools::missing_packages(deps.as_deref().unwrap_or_default())
+            .into_iter()
+            .map(|id| format!("winget install --id {id} --exact --source winget"))
+            .collect::<Vec<_>>()
+            .join("\r\n")
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = state;
+        "brew install yt-dlp ffmpeg deno".into()
+    }
+}
+
+#[tauri::command]
+async fn install_dependencies(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<Engine>>,
+) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let _guard = TOOL_LOCK.lock().await;
+        let deps = dependencies::scan().await;
+        let result = windows_tools::install(&app, &deps).await;
+        let _ = app.emit("tool-install-progress", "Checking installed tools…");
+        let after = dependencies::scan().await;
+        publish_tools(&app, &state, &after);
+        if !windows_tools::missing_packages(&after).is_empty() {
+            result?;
+            return Err(
+                "Some tools still can’t run. Check again or try the PowerShell commands.".into(),
+            );
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, state);
+        Err("WinGet is only available on Windows.".into())
+    }
 }
 
 #[tauri::command]
@@ -302,6 +359,18 @@ async fn complete_setup(
 ) -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
     use tauri_plugin_notification::NotificationExt;
+    #[cfg(windows)]
+    if !state
+        .dependencies
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|tools| {
+            !tools.is_empty() && tools.iter().all(|d| !d.required || d.version.is_some())
+        })
+    {
+        return Err("Check the download tools before finishing setup.".into());
+    }
     {
         let mut queue = state.queue.lock().unwrap();
         let previous = queue.clone();
@@ -492,6 +561,8 @@ fn main() {
             bootstrap,
             resize_panel,
             scan_dependencies,
+            install_dependencies,
+            install_commands,
             inspect_video,
             enqueue,
             queue_action,

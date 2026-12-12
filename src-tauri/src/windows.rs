@@ -1,4 +1,4 @@
-//! Keep the native title bar, resize handles and taskbar entry while visible.
+//! The WebView draws the title bar. Tauri owns the window, taskbar and tray.
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -58,6 +58,16 @@ pub fn action(app: &AppHandle, action: &str) -> tauri::Result<bool> {
             window.set_always_on_top(pin)?;
             Ok(pin)
         }
+        "maximize" => {
+            let maximize = !window.is_maximized()?;
+            if maximize {
+                window.maximize()?;
+            } else {
+                window.unmaximize()?;
+            }
+            Ok(maximize)
+        }
+        "maximized" => window.is_maximized(),
         "tray" => {
             window.hide()?;
             Ok(false)

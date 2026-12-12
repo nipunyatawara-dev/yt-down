@@ -118,7 +118,7 @@ pub struct Queue {
 }
 
 fn notifications_default() -> bool {
-    true
+    !cfg!(windows)
 }
 
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
@@ -137,7 +137,7 @@ impl Default for Queue {
             jobs: vec![],
             paused: false,
             staged: false,
-            notifications: true,
+            notifications: notifications_default(),
             batch: Batch::default(),
             folder: folder.to_string_lossy().into(),
             setup_complete: false,

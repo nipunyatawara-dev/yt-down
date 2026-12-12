@@ -6,6 +6,7 @@
     <meta name="color-scheme" content="light dark" />
     <title>YT Down</title>
     <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="windows.css" />
   </head>
   <body>
     <div id="app">
@@ -43,12 +44,35 @@
               <circle cx="10" cy="9.7" r="2.6" />
             </svg>
           </button>
+          <div id="caption-buttons" hidden>
+            <button
+              id="win-minimize"
+              title="Minimize to tray"
+              aria-label="Minimize to tray"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M3 8.5h10" />
+              </svg>
+            </button>
+            <button id="win-maximize" title="Maximize" aria-label="Maximize">
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <rect x="3" y="3" width="10" height="10" />
+                <path d="M5.5 5.5v-3h8v8h-3M2.5 5.5h8v8h-8z" />
+              </svg>
+            </button>
+            <button id="win-close" title="Close" aria-label="Close">
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="m3 3 10 10M13 3 3 13" />
+              </svg>
+            </button>
+          </div>
         </div>
       </header>
       <main>
         <section id="setup" hidden>
           <div class="settings-header">
-            <h1 id="setup-title">Settings</h1>
+            <h1 id="setup-title" tabindex="-1">Settings</h1>
+            <span id="step-count" hidden></span>
             <button id="continue" class="text-button" disabled>Done</button>
           </div>
           <div id="settings-pages" role="group" aria-label="Settings pages">
@@ -74,6 +98,12 @@
               Tools
             </button>
           </div>
+          <ol id="steps" aria-label="Setup progress" hidden>
+            <li>Tools</li>
+            <li>Notifications</li>
+            <li>Downloads</li>
+          </ol>
+          <p id="guide" hidden></p>
           <section id="general" class="settings-section" aria-label="Downloads">
             <div class="settings-group">
               <div class="settings-location">
@@ -90,7 +120,7 @@
                 </div>
               </div>
               <div class="field">
-                <label for="default-container">Video file</label
+                <label for="default-container">Video format</label
                 ><select id="default-container">
                   <option value="mp4">MP4</option>
                   <option value="mkv">MKV</option>
@@ -114,12 +144,7 @@
             <div class="settings-group">
               <label class="notification-field">
                 Desktop notifications
-                <input
-                  type="checkbox"
-                  id="notifications"
-                  role="switch"
-                  checked
-                />
+                <input type="checkbox" id="notifications" role="switch" />
               </label>
             </div>
             <p class="small">
@@ -148,10 +173,30 @@
                 Copy command
               </button>
             </div>
+            <div id="win-install" hidden>
+              <p class="small">
+                WinGet will accept the source and package terms.
+              </p>
+              <button id="copy-powershell" class="text-button">
+                Copy PowerShell commands
+              </button>
+              <pre id="manual-commands" hidden></pre>
+            </div>
+            <p id="install-status" role="status" class="small" hidden></p>
             <div class="setup-actions">
-              <button id="rescan" class="secondary">Check Again</button>
+              <button id="run-setup" class="text-button" hidden>
+                Run setup
+              </button>
+              <button id="rescan" class="secondary">Check again</button>
+              <button id="install-tools" class="primary" hidden>
+                Install missing tools
+              </button>
             </div>
           </section>
+          <div id="guide-actions" hidden>
+            <button id="guide-back" class="secondary">Back</button>
+            <button id="guide-next" class="primary">Next</button>
+          </div>
         </section>
         <section id="downloads" hidden>
           <button
@@ -287,7 +332,7 @@
         </section>
       </main>
       <footer>
-        <span id="app-version" class="app-version">1.1 (1)</span>
+        <span id="app-version" class="app-version">1.1 (2)</span>
         <span id="footer-status"></span
         ><button id="footer-quit" class="text-button" title="Quit YT Down">
           Quit

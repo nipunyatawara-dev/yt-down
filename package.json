@@ -1,6 +1,6 @@
 {
   "name": "yt-down",
-  "version": "1.1.0+1",
+  "version": "1.1.0+2",
   "private": true,
   "description": "Rust-powered YouTube downloads from your menu bar or desktop",
   "scripts": {

@@ -1,6 +1,6 @@
 # Local release packaging
 
-The current build is **1.1 (1)**. Source package versions use `1.1.0+1`, macOS uses `CFBundleShortVersionString=1.1` and `CFBundleVersion=1`, and the Windows installer uses file version `1.1.0.1`.
+The Windows preview is **1.1 (2)**. Source package versions use `1.1.0+2` and the Windows installer uses file version `1.1.0.2`. For macOS, use the `macos` branch at **1.1 (1)**.
 
 ## macOS
 
@@ -51,4 +51,4 @@ rustup target add x86_64-pc-windows-gnu
 ./scripts/build-windows.sh
 ```
 
-The script builds release assets with Tauri's custom protocol enabled, links a Windows GUI executable, includes the matching x64 WebView2 loader, and creates a per-user NSIS installer. Windows platform configuration keeps the app visible, decorated, resizable, and in the taskbar. macOS AppKit code is compiled only for macOS.
+The script builds release assets with Tauri's custom protocol enabled, links a Windows GUI executable, includes the matching x64 WebView2 loader, and creates a per-user NSIS installer. Windows platform configuration keeps the app visible, resizable and in the taskbar. YT Down draws its own draggable title bar and window controls. macOS AppKit code is compiled only for macOS.
