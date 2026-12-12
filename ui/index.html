@@ -17,8 +17,20 @@
           ><span>YT Down</span>
         </div>
         <div class="header-actions">
-          <span id="activity" class="activity" hidden></span
-          ><button
+          <span id="activity" class="activity" hidden></span>
+          <button
+            id="pin"
+            class="icon-button"
+            hidden
+            aria-pressed="false"
+            aria-label="Always on top"
+            title="Always on top"
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M7 3h6m-5 0v5l-3 4v1h10v-1l-3-4V3M10 13v5" />
+            </svg>
+          </button>
+          <button
             id="settings-button"
             class="icon-button"
             title="Settings"
@@ -37,15 +49,32 @@
         <section id="setup" hidden>
           <div class="settings-header">
             <h1 id="setup-title">Settings</h1>
-            <button id="setup-back" class="text-button" hidden>
-              ‹ Downloads
+            <button id="continue" class="text-button" disabled>Done</button>
+          </div>
+          <div id="settings-pages" role="group" aria-label="Settings pages">
+            <button
+              data-page="general"
+              aria-controls="general"
+              aria-pressed="true"
+            >
+              Downloads
+            </button>
+            <button
+              data-page="alerts"
+              aria-controls="alerts"
+              aria-pressed="false"
+            >
+              Notifications
+            </button>
+            <button
+              data-page="tools"
+              aria-controls="tools"
+              aria-pressed="false"
+            >
+              Tools
             </button>
           </div>
-          <section
-            class="settings-section"
-            aria-labelledby="download-settings-title"
-          >
-            <h2 id="download-settings-title">Downloads</h2>
+          <section id="general" class="settings-section" aria-label="Downloads">
             <div class="settings-group">
               <div class="settings-location">
                 <span>Save to</span>
@@ -63,25 +92,47 @@
               <div class="field">
                 <label for="default-container">Video file</label
                 ><select id="default-container">
-                  <option value="mp4">MP4 (default)</option>
+                  <option value="mp4">MP4</option>
                   <option value="mkv">MKV</option>
                 </select>
               </div>
               <div class="field">
                 <label for="default-codec">Video codec</label
                 ><select id="default-codec">
-                  <option value="auto">Automatic · best available</option>
+                  <option value="auto">Automatic</option>
                   <option value="av1">AV1</option>
                 </select>
               </div>
             </div>
-            <p id="preferences-note" class="small">
-              Changes apply to new queue items. AV1 availability varies by
-              video.
+          </section>
+          <section
+            id="alerts"
+            class="settings-section"
+            aria-label="Notifications"
+            hidden
+          >
+            <div class="settings-group">
+              <label class="notification-field">
+                Desktop notifications
+                <input
+                  type="checkbox"
+                  id="notifications"
+                  role="switch"
+                  checked
+                />
+              </label>
+            </div>
+            <p class="small">
+              Single downloads and finished queues. Videos of 15 minutes or more
+              also get individual alerts.
             </p>
           </section>
-          <section class="settings-section" aria-labelledby="tools-title">
-            <h2 id="tools-title">Download Tools</h2>
+          <section
+            id="tools"
+            class="settings-section"
+            aria-label="Download tools"
+            hidden
+          >
             <p id="setup-description" class="small">
               Checking installed tools…
             </p>
@@ -97,11 +148,10 @@
                 Copy command
               </button>
             </div>
+            <div class="setup-actions">
+              <button id="rescan" class="secondary">Check Again</button>
+            </div>
           </section>
-          <div class="setup-actions">
-            <button id="rescan" class="secondary">Check Again</button
-            ><button id="continue" class="primary" disabled>Done</button>
-          </div>
         </section>
         <section id="downloads" hidden>
           <button
@@ -120,7 +170,7 @@
                 ><input
                   id="url"
                   type="url"
-                  placeholder="Paste a YouTube link"
+                  placeholder="Paste one or more YouTube links"
                   autocomplete="off"
                   spellcheck="false"
                   required
@@ -138,11 +188,22 @@
                 </button>
               </div>
               <p id="link-hint" class="small" role="status">
-                Choose a video quality, MP3, or subtitles.
+                Video, MP3 or subtitles.
               </p>
             </form>
             <div id="metadata-loading" class="loading" role="status" hidden>
               <span class="spinner"></span><span>Loading video…</span>
+            </div>
+            <div id="bulk" hidden>
+              <span id="bulk-label" class="small" role="status"></span>
+              <button id="bulk-add" class="primary">Add to Queue</button>
+              <button
+                id="bulk-clear"
+                class="icon-button"
+                aria-label="Clear links"
+              >
+                ×
+              </button>
             </div>
             <section id="video-card" class="video-card" hidden>
               <div class="video-summary">
@@ -180,6 +241,7 @@
                   <p id="output-note" class="small">MP4 video</p>
                   <p id="subtitle-note" class="small"></p>
                 </div>
+                <button id="add-queue" class="secondary">Add to Queue</button>
                 <button id="download" class="primary">
                   <span id="download-label">Download</span>
                 </button>
@@ -204,7 +266,7 @@
                 <path d="M8 9h16M8 15h16M8 21h8m6-2v9m-3-3 3 3 3-3" />
               </svg>
               <p>No downloads</p>
-              <span>Paste a link above to get started.</span>
+              <span>Add videos, then start the queue.</span>
             </div>
           </section>
           <div class="folder-row">
@@ -225,13 +287,27 @@
         </section>
       </main>
       <footer>
-        <span id="app-version" class="app-version">1.0 (1)</span>
+        <span id="app-version" class="app-version">1.1 (1)</span>
         <span id="footer-status"></span
         ><button id="footer-quit" class="text-button" title="Quit YT Down">
           Quit
         </button>
       </footer>
     </div>
+    <dialog
+      id="close-dialog"
+      aria-labelledby="close-title"
+      aria-describedby="close-detail"
+    >
+      <h1 id="close-title">Quit YT Down?</h1>
+      <p id="close-detail"></p>
+      <p class="small">Use Minimize to keep YT Down running in the tray.</p>
+      <form method="dialog">
+        <button value="cancel" class="secondary" autofocus>Cancel</button>
+        <button value="tray" class="primary">Minimize to tray</button>
+        <button value="quit" class="secondary">Quit</button>
+      </form>
+    </dialog>
     <div id="toast" hidden>
       <span id="toast-message" role="status" tabindex="0"></span>
       <button

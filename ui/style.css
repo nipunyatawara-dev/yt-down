@@ -372,7 +372,7 @@ input::placeholder {
 .queue-section {
   display: flex;
   flex-direction: column;
-  min-block-size: 142px;
+  min-block-size: 154px;
   margin-top: 14px;
   padding: 11px;
   border-radius: 8px;
@@ -997,4 +997,156 @@ body[data-platform="windows"] footer {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+#link-hint:empty,
+#queue-description:empty {
+  display: none;
+}
+#bulk {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 10px;
+}
+#bulk-label {
+  flex: 1;
+  margin: 0;
+}
+.download-actions {
+  gap: 7px;
+}
+.download-notes {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.mini-button.start {
+  background: #0066d6;
+  color: white;
+  border-color: transparent;
+  padding-inline: 10px;
+}
+#pin[aria-pressed="true"] {
+  color: var(--blue);
+  background: var(--well);
+}
+#pin[aria-pressed="false"] svg {
+  transform: rotate(35deg);
+}
+#pin svg {
+  transition: transform 150ms var(--ease-out);
+}
+.keyboard #pin svg {
+  transition: none;
+}
+#continue {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--blue);
+  padding: 3px;
+}
+#settings-pages {
+  display: flex;
+  padding: 2px;
+  gap: 2px;
+  margin-bottom: 14px;
+  border-radius: 7px;
+  background: var(--well);
+}
+#settings-pages button {
+  flex: 1;
+  padding: 5px 3px;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--secondary);
+}
+#settings-pages button[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--control);
+  box-shadow: 0 1px 3px #0002;
+}
+#setup {
+  min-block-size: 184px;
+}
+.notification-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 6px;
+  font-size: 12px;
+}
+#notifications {
+  appearance: none;
+  flex: none;
+  width: 32px;
+  height: 19px;
+  padding: 2px;
+  margin: 0;
+  border-radius: 20px;
+  background: #888890;
+  transition: background-color 140ms ease;
+}
+#notifications:focus-visible {
+  outline: 2px solid var(--blue) !important;
+  outline-offset: 2px;
+}
+#notifications::before {
+  display: block;
+  content: "";
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 2px #0003;
+  transition: transform 150ms var(--ease-out);
+}
+#notifications:checked {
+  background: #0066d6;
+}
+#notifications:checked::before {
+  transform: translateX(13px);
+}
+.keyboard #notifications::before {
+  transition: none;
+}
+#close-dialog {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--control);
+  color: var(--ink);
+  width: min(350px, 90%);
+  padding: 20px;
+  box-shadow: 0 12px 40px #0003;
+}
+#close-dialog:modal {
+  overscroll-behavior: contain;
+}
+#close-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: #0005;
+}
+#close-title {
+  font-size: 16px;
+  margin-bottom: 8px;
+}
+#close-detail {
+  font-size: 13px;
+}
+#close-dialog form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 18px;
+}
+#close-dialog button[value="quit"] {
+  color: var(--red);
+}
+#toast-message {
+  white-space: pre-line;
 }

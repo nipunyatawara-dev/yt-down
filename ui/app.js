@@ -18,7 +18,10 @@ let platform = "macos";
 let toastTimer;
 let pasteTimer;
 let activeJob = null;
-const defaultHint = "Choose a video quality, MP3, or subtitles.";
+const defaultHint = "Video, MP3 or subtitles.";
+let links = [];
+let importing = false;
+let onboarding = false;
 let keyboardInput = false;
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 function animateEntry(node, origin = "center top") {
@@ -108,20 +111,15 @@ function updateDownloadButton() {
   const pending = queue.jobs.some((j) =>
     ["queued", "downloading", "processing"].includes(j.status),
   );
-  $("download-label").textContent =
-    pending || queue.paused
-      ? "Add to Queue"
-      : format === "subtitles"
-        ? "Download subtitles"
-        : format === "mp3"
-          ? "Download MP3"
-          : "Download";
+  $("download").hidden = pending;
+  $("add-queue").className = pending ? "primary" : "secondary";
   $("download").disabled =
     adding ||
     !video ||
     !format ||
     savingPreferences ||
     (format === "subtitles" && !$("subtitle").value);
+  $("add-queue").disabled = $("download").disabled;
   $("quality").title = $("quality").selectedOptions[0]?.text || "";
   $("subtitle").title = $("subtitle").selectedOptions[0]?.text || "";
   $("output-note").textContent = !format
@@ -215,7 +213,7 @@ async function inspect() {
     $("subtitle").disabled = !video.subtitles.length;
     $("video-card").hidden = false;
     animateEntry($("video-card"));
-    $("link-hint").textContent = "Select a format and optional subtitles.";
+    $("link-hint").textContent = "";
     updateDownloadButton();
   } catch (error) {
     if (current === request) {
@@ -232,13 +230,14 @@ async function inspect() {
   }
 }
 
-async function addDownload() {
+async function addDownload(hold) {
   if (!video || adding) return;
   const selection = video;
   adding = true;
   updateDownloadButton();
   try {
     await invoke("enqueue", {
+      hold,
       videoId: video.id,
       format: $("quality").value,
       subtitleId: $("subtitle").value || null,
@@ -248,9 +247,7 @@ async function addDownload() {
       ++request;
       resetVideo();
       $("url").value = "";
-      $("link-hint").textContent = queue.paused
-        ? "Added to queue. Click Resume to start."
-        : "Added to queue. Paste another link.";
+      $("link-hint").textContent = "Added. Paste another link.";
       $("url").focus();
     }
   } catch (error) {
@@ -322,15 +319,23 @@ function createJobNode(job) {
 }
 function renderProgress(row, job) {
   const processing = job.status === "processing";
-  row.fill.style.transform = `scaleX(${job.progress / 100})`;
-  if (processing) row.track.removeAttribute("aria-valuenow");
-  else row.track.setAttribute("aria-valuenow", Math.floor(job.progress));
-  row.percent.textContent = processing
-    ? "Processing…"
-    : `${Math.floor(job.progress)}%`;
-  row.speed.textContent = processing
-    ? ""
-    : [job.speed, job.eta ? `${job.eta} left` : ""].filter(Boolean).join(" · ");
+  const known = job.progress >= 0;
+  const percent = Math.floor(job.progress);
+  row.fill.style.transform = `scaleX(${known ? job.progress / 100 : 0})`;
+  if (known) row.track.setAttribute("aria-valuenow", percent);
+  else row.track.removeAttribute("aria-valuenow");
+  const label = known
+    ? `${job.estimated && !processing ? "≈ " : ""}${percent}%`
+    : formatBytes(job.received);
+  row.percent.textContent = processing ? `${label} · Finishing…` : label;
+  const speed = job.speed
+    ? processing
+      ? `Last ${job.speed}`
+      : job.speed
+    : "—";
+  row.speed.textContent = [speed, job.eta ? `${job.eta} left` : ""]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 // A partial row at either edge should look scrollable. Remove the fade
@@ -348,6 +353,7 @@ function renderQueue() {
   const active = queue.jobs.find((j) =>
     ["downloading", "processing"].includes(j.status),
   );
+  const changedActive = active && activeJob?.id !== active.id;
   activeJob = active;
   const pending = queue.jobs.filter((j) => j.status === "queued");
   const finished = queue.jobs.filter((j) =>
@@ -358,26 +364,32 @@ function renderQueue() {
     ? active.status === "processing"
       ? "Processing"
       : "Downloading"
-    : queue.paused
+    : queue.paused && !queue.staged
       ? "Paused"
       : "";
-  $("activity").hidden = !active && !queue.paused;
+  $("activity").hidden = !active && (!queue.paused || queue.staged);
   $("activity").classList.toggle("running", !!active);
   $("pause").hidden = !active && !pending.length;
-  $("pause").textContent = queue.paused ? "Resume" : "Pause";
+  $("pause").disabled = importing && queue.paused;
+  $("pause").textContent = queue.staged
+    ? "Start Queue"
+    : queue.paused
+      ? "Resume"
+      : "Pause";
+  $("pause").classList.toggle("start", queue.paused);
   $("pause").title = queue.paused
-    ? "Resume waiting downloads"
+    ? "Start waiting downloads"
     : "Pause after the current download";
   $("clear-history").hidden = !finished.length;
-  $("queue-description").textContent = queue.paused
-    ? active
-      ? "The queue will pause after this download."
-      : "Resume to start waiting downloads."
-    : active
-      ? pending.length
-        ? `${pending.length} waiting · One at a time`
-        : "No other downloads waiting."
-      : "Downloads run one at a time.";
+  $("queue-description").textContent =
+    queue.paused && active ? "Pausing after this download." : "";
+  $("close-detail").textContent = active
+    ? "Quitting stops the current download. Your queue will reopen paused."
+    : pending.length
+      ? "Quitting stops the queue. You can resume it next time."
+      : importing
+        ? "Quitting stops the import."
+        : "This will fully close the app.";
   $("empty").hidden = queue.jobs.length > 0;
   $("choose-folder").textContent = queue.folder.replace(
     /^\/Users\/[^/]+\//,
@@ -385,11 +397,8 @@ function renderQueue() {
   );
   $("choose-folder").title = `Save to ${queue.folder}. Click to change.`;
   renderPreferences();
-  $("footer-status").textContent = active
-    ? "Downloading in the background"
-    : "";
-  if (platform !== "macos" && active)
-    $("footer-status").textContent = "Keep the app open while downloading.";
+  $("footer-status").textContent =
+    active && platform === "windows" ? "Minimize to keep downloading" : "";
   const ordered = [
     ...(active ? [active] : []),
     ...pending,
@@ -472,6 +481,7 @@ function renderQueue() {
       $("queue").insertBefore(row.node, $("queue").children[index] || null);
     if (isNew) animateEntry(row.node);
   });
+  if (changedActive) $("queue").scrollTop = 0;
   updateQueueEdges();
   updateDownloadButton();
 }
@@ -484,6 +494,7 @@ function renderPreferences() {
   if (!savingPreferences) {
     $("default-container").value = queue.videoContainer || "mp4";
     $("default-codec").value = queue.videoCodec || "auto";
+    $("notifications").checked = queue.notifications !== false;
   }
 }
 async function savePreferences() {
@@ -493,34 +504,52 @@ async function savePreferences() {
   savingPreferences = true;
   $("default-container").disabled = true;
   $("default-codec").disabled = true;
+  $("notifications").disabled = true;
   updateDownloadButton();
   try {
     await invoke("save_preferences", {
       container: $("default-container").value,
       codec: $("default-codec").value,
+      notifications: $("notifications").checked,
     });
     if (codecChanged && (video || !$("metadata-loading").hidden)) {
       $("inspect").disabled = false;
       void inspect();
     }
-    toast("Download preferences saved.");
   } catch (error) {
     report(error);
   } finally {
     savingPreferences = false;
     $("default-container").disabled = false;
     $("default-codec").disabled = false;
+    $("notifications").disabled = false;
     renderPreferences();
     updateDownloadButton();
   }
 }
-function showSetup() {
+const pages = document.querySelectorAll("#settings-pages button");
+function settingsPage(id) {
+  for (const button of pages) {
+    const selected = button.dataset.page === id;
+    button.setAttribute("aria-pressed", String(selected));
+    $(button.dataset.page).hidden = !selected;
+  }
+  document.querySelector("main").scrollTop = 0;
+  animateEntry($(id));
+}
+for (const button of pages)
+  button.onclick = () => settingsPage(button.dataset.page);
+function showSetup(page = "general") {
+  $("settings-button").hidden = true;
   $("setup").hidden = false;
   $("downloads").hidden = true;
-  $("setup-back").hidden = !queue.setupComplete;
+  $("continue").disabled =
+    onboarding && (!deps.length || deps.some((d) => d.required && !d.version));
+  settingsPage(page);
   renderPreferences();
 }
 function showDownloads() {
+  $("settings-button").hidden = false;
   $("setup").hidden = true;
   $("downloads").hidden = false;
   renderQueue();
@@ -551,7 +580,7 @@ function renderDependencies(results) {
   });
   const missing = deps.filter((d) => d.required && !d.version);
   $("install-help").hidden = !missing.length;
-  $("continue").disabled = missing.length > 0;
+  $("continue").disabled = onboarding && missing.length > 0;
   $("setup-description").textContent = missing.length
     ? "Restore the missing tools to continue downloading."
     : "All download tools are installed.";
@@ -565,7 +594,7 @@ function renderDependencies(results) {
 }
 async function scan() {
   $("rescan").disabled = true;
-  $("continue").disabled = true;
+  $("continue").disabled = onboarding;
   $("dependencies").replaceChildren(
     element("div", "loading", "Checking installed tools…"),
   );
@@ -580,14 +609,90 @@ async function scan() {
 }
 $("link-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  inspect();
+  if (links.length) addLinks();
+  else inspect();
 });
 $("dismiss-toast").onclick = hideToast;
 $("thumbnail").onerror = () => {
   $("thumbnail").hidden = true;
 };
+// Read the clipboard before a single-line URL input strips line breaks.
+$("url").addEventListener("paste", (event) => {
+  const values =
+    event.clipboardData?.getData("text/plain").trim().split(/\s+/) || [];
+  if (values.length < 2 || !values.every((link) => /^https?:\/\//i.test(link)))
+    return;
+  event.preventDefault();
+  $("url").value = "";
+  $("url").dispatchEvent(new Event("input"));
+  previewLinks(values);
+});
+function previewLinks(values) {
+  links = values;
+  $("url").value = links.join(" ");
+
+  $("inspect").disabled = true;
+  $("bulk").hidden = false;
+  $("bulk-label").textContent = `${links.length} links · Best quality`;
+  $("link-hint").textContent = "No subtitles. Paste separately to customize.";
+}
+async function addLinks() {
+  if (importing || !links.length) return;
+  importing = true;
+  const failed = [];
+  const errors = [];
+  const controls = [
+    "url",
+    "bulk-add",
+    "bulk-clear",
+    "default-codec",
+    "default-container",
+    "notifications",
+    "settings-button",
+  ];
+  for (const id of controls) $(id).disabled = true;
+  renderQueue();
+  try {
+    for (const [index, url] of links.entries()) {
+      $("bulk-label").textContent = `Loading ${index + 1} of ${links.length}…`;
+      try {
+        const result = await invoke("inspect_video", { url });
+        const best = result.qualities[0];
+        if (!best) throw new Error("No matching quality.");
+        await invoke("enqueue", {
+          videoId: result.id,
+          format: best.id,
+          subtitleId: null,
+          hold: true,
+        });
+      } catch (error) {
+        failed.push(url);
+        errors.push(`Link ${index + 1} · ${error}`);
+      }
+    }
+  } finally {
+    importing = false;
+    for (const id of controls) $(id).disabled = false;
+    $("url").value = "";
+    $("url").dispatchEvent(new Event("input"));
+    if (failed.length) {
+      previewLinks(failed);
+      report(errors.join("\n"));
+    } else $("link-hint").textContent = "Added to queue.";
+    renderQueue();
+    $("url").focus();
+  }
+}
+$("bulk-add").onclick = addLinks;
+$("bulk-clear").onclick = () => {
+  $("url").value = "";
+  $("url").dispatchEvent(new Event("input"));
+  $("url").focus();
+};
 $("url").addEventListener("input", (event) => {
   ++request;
+  links = [];
+  $("bulk").hidden = true;
   $("metadata-loading").hidden = true;
   $("inspect").disabled = false;
   clearTimeout(pasteTimer);
@@ -607,7 +712,8 @@ $("clear-video").onclick = () => {
 };
 $("quality").onchange = updateDownloadButton;
 $("subtitle").onchange = updateDownloadButton;
-$("download").onclick = addDownload;
+$("download").onclick = () => addDownload(false);
+$("add-queue").onclick = () => addDownload(true);
 $("pause").onclick = () => queueAction(queue.paused ? "resume" : "pause");
 $("clear-history").onclick = () => queueAction("clear");
 async function chooseFolder() {
@@ -628,19 +734,36 @@ $("default-container").onchange = savePreferences;
 $("default-codec").onchange = savePreferences;
 $("open-folder").onclick = () =>
   invoke("reveal_folder", { id: null }).catch(report);
-$("settings-button").onclick = () => {
-  showSetup();
-  if (deps.length) renderDependencies(deps);
+$("notifications").onchange = savePreferences;
+$("settings-button").onclick = () => showSetup();
+$("dependency-warning").onclick = () => showSetup("tools");
+function confirmClose() {
+  if (!$("close-dialog").open) $("close-dialog").showModal();
+}
+$("footer-quit").onclick = () =>
+  platform === "windows" ? confirmClose() : invoke("quit_app").catch(report);
+$("close-dialog").onclose = () => {
+  const choice = $("close-dialog").returnValue;
+  $("close-dialog").returnValue = "";
+  if (choice === "quit") invoke("quit_app").catch(report);
+  if (choice === "tray")
+    invoke("window_action", { action: "tray" }).catch(report);
 };
-$("dependency-warning").onclick = () => {
-  showSetup();
-  renderDependencies(deps);
-};
-$("footer-quit").onclick = () => invoke("quit_app").catch(report);
+async function pin(action) {
+  try {
+    const pinned = await invoke("window_action", { action });
+    $("pin").setAttribute("aria-pressed", String(pinned));
+    $("pin").title = pinned ? "Unpin window" : "Always on top";
+  } catch (error) {
+    report(error);
+  }
+}
+$("pin").onclick = () => pin("pin");
 $("rescan").onclick = scan;
 $("continue").onclick = async () => {
   try {
-    await invoke("complete_setup");
+    if (onboarding) await invoke("complete_setup");
+    onboarding = false;
     queue.setupComplete = true;
     showDownloads();
     $("url").focus();
@@ -648,7 +771,6 @@ $("continue").onclick = async () => {
     report(error);
   }
 };
-$("setup-back").onclick = showDownloads;
 $("copy-command").onclick = () =>
   navigator.clipboard
     .writeText($("install-command").textContent)
@@ -668,13 +790,19 @@ async function start() {
     Object.assign(activeJob, payload);
     renderProgress(jobNodes.get(payload.id), activeJob);
   });
+  await listen("confirm-close", confirmClose);
   await listen("app-error", (event) => report(event.payload));
   await listen("dependencies-checked", (event) =>
     renderDependencies(event.payload),
   );
   await listen("panel-open", (event) => {
     // AppKit animates the popover itself. Avoid a second content entrance.
-    if (!event.payload?.preserveView && hasOpened && queue.setupComplete)
+    if (
+      !event.payload?.preserveView &&
+      hasOpened &&
+      queue.setupComplete &&
+      !onboarding
+    )
       showDownloads();
     hasOpened = true;
     if (startupReady && !video && !$("downloads").hidden) $("url").focus();
@@ -684,9 +812,14 @@ async function start() {
   platform = initial.platform;
   $("app-version").textContent = initial.versionLabel;
   document.body.dataset.platform = platform;
-  if (platform === "windows") $("open-folder").title = "Open in File Explorer";
+  if (platform === "windows") {
+    $("open-folder").title = "Open in File Explorer";
+    $("pin").hidden = false;
+    void pin("state");
+  }
+  onboarding = initial.firstLaunch;
   if (initial.dependencies) renderDependencies(initial.dependencies);
-  if (initial.firstLaunch) showSetup();
+  if (onboarding) showSetup("tools");
   else showDownloads();
   startupReady = true;
   if (platform === "macos") {

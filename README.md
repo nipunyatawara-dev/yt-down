@@ -14,7 +14,7 @@ YT Down is a small desktop downloader built with Rust. On **macOS**, it lives in
 
 ## Download
 
-Choose the installer for your computer.
+The links below are for the published **1.0 (1)** release. The source branches contain **1.1 (1)** for local preview.
 
 | Your computer | Download |
 | --- | --- |
@@ -76,11 +76,17 @@ winget install --id DenoLand.Deno -e
 
 Restart YT Down after installation. FFmpeg supplies ffprobe. If Homebrew or WinGet is unavailable, install the tools from their official project distributions and add their executable folders to PATH.
 
-After setup, dependency checks run in the background. Missing tools produce an in-app warning and a system notification, subject to your OS notification settings. Open **Settings → Download Tools → Check Again** to recheck them yourself.
+After setup, dependency checks run in the background. Missing tools produce an in-app warning and a system notification, subject to your OS notification settings. Open **Settings → Tools → Check Again** to recheck them yourself.
 
 ### Using the queue
 
-Pausing the queue holds the next download while the current item finishes. On macOS, downloads continue when you close the popover. On Windows, keep the app open or minimized while downloading. Finish or cancel the active download before quitting.
+In **1.1 (1)**, use **Download** to start a single item or **Add to Queue** to prepare several. Paste multiple links together, one per line, for the best available quality with your current codec and no subtitles. Paste each separately to customize formats or captions. Click **Start Queue** to download in order. Adding items during a run appends them to that queue.
+
+**Pause** holds the next download while the current item finishes. Closing the Mac popover keeps downloads running. On Windows, use the pin to stay above other apps. Minimize to the tray and click the tray icon or open YT Down again to restore it. Confirming Quit stops the active download and preserves pending work for the next launch.
+
+**Settings → Notifications** controls native desktop alerts. Single downloads get one alert. In a queue, videos of 15 minutes or longer get individual completion alerts. Shorter videos share the queue summary. If the last video is long, its title appears in the summary.
+
+Progress counts audio and video bytes together. An approximation sign marks estimated totals. When a total is unknown, the app shows bytes transferred. Finishing means the transfer is complete and processing is still underway.
 
 Each queue item remembers the folder and video container chosen when it was added. Preference changes apply to new queue items.
 

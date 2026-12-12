@@ -4,7 +4,11 @@ mod dependencies;
 mod macos;
 mod media;
 mod model;
+mod notifications;
+mod progress;
 mod queue;
+#[cfg(windows)]
+mod windows;
 
 use model::{Job, Queue, Status, Video, VideoCodec, VideoContainer};
 use queue::Engine;
@@ -47,8 +51,6 @@ async fn check_dependencies(
     engine: &Engine,
     background: bool,
 ) -> Result<Vec<dependencies::Dependency>, String> {
-    #[cfg(not(target_os = "macos"))]
-    use tauri_plugin_notification::NotificationExt;
     let result = dependencies::scan().await;
     let missing: Vec<_> = result
         .iter()
@@ -65,26 +67,12 @@ async fn check_dependencies(
                 return Err(error);
             }
         }
-    } else if background {
-        let message = format!(
-            "Missing tools: {}. Open YT Down → Settings to restore them.",
-            missing.join(", ")
+    } else if background && engine.queue.lock().unwrap().notifications {
+        notifications::send(
+            app,
+            "YT Down needs a dependency",
+            format!("Missing {}. Open Settings → Tools.", missing.join(", ")),
         );
-        #[cfg(target_os = "macos")]
-        macos::notify_missing(app, message.clone());
-        #[cfg(not(target_os = "macos"))]
-        if let Err(error) = app
-            .notification()
-            .builder()
-            .title("YT Down needs a dependency")
-            .body(&message)
-            .show()
-        {
-            let _ = app.emit(
-                "app-error",
-                format!("{message} Notification delivery failed: {error}"),
-            );
-        }
     }
     *engine.dependencies.lock().unwrap() = Some(result.clone());
     engine.publish(app);
@@ -128,6 +116,7 @@ fn enqueue(
     video_id: String,
     format: String,
     subtitle_id: Option<String>,
+    hold: bool,
 ) -> Result<(), String> {
     let video = state
         .metadata
@@ -166,6 +155,13 @@ fn enqueue(
         return Err("Video codec settings changed. Load the link again before downloading.".into());
     }
     let previous = queue.clone();
+    if state.closing.load(Ordering::Acquire) {
+        return Err("Closing YT Down.".into());
+    }
+    if hold && !queue.has_work() {
+        queue.staged = true;
+        queue.paused = true;
+    }
     let mut job = Job {
         id: uuid::Uuid::new_v4().to_string(),
         video,
@@ -176,6 +172,8 @@ fn enqueue(
         folder: queue.folder.clone(),
         status: Status::Queued,
         progress: 0.0,
+        received: 0,
+        estimated: false,
         speed: String::new(),
         eta: String::new(),
         error: None,
@@ -202,10 +200,16 @@ fn queue_action(
 ) -> Result<(), String> {
     let mut queue = state.queue.lock().unwrap();
     let previous = queue.clone();
+    if state.closing.load(Ordering::Acquire) {
+        return Err("Closing YT Down.".into());
+    }
     let mut cancel = None;
     match action.as_str() {
         "pause" => queue.paused = true,
-        "resume" => queue.paused = false,
+        "resume" => {
+            queue.paused = false;
+            queue.staged = false;
+        }
         "clear" => queue.jobs.retain(|j| {
             matches!(
                 j.status,
@@ -275,11 +279,13 @@ fn save_preferences(
     state: State<Arc<Engine>>,
     container: VideoContainer,
     codec: VideoCodec,
+    notifications: bool,
 ) -> Result<(), String> {
     let mut queue = state.queue.lock().unwrap();
     let previous = queue.clone();
     queue.video_container = container;
     queue.video_codec = codec;
+    queue.notifications = notifications;
     if let Err(error) = state.save(&queue) {
         *queue = previous;
         return Err(error);
@@ -304,6 +310,9 @@ async fn complete_setup(
             *queue = previous;
             return Err(error);
         }
+    }
+    if !state.queue.lock().unwrap().notifications {
+        return Ok(());
     }
     // Ask once during setup so later missing-tool alerts can be delivered by macOS.
     #[cfg(target_os = "macos")]
@@ -385,19 +394,55 @@ fn dismiss(app: tauri::AppHandle) {
 }
 
 #[tauri::command]
-fn quit_app(app: tauri::AppHandle, state: State<Arc<Engine>>) -> Result<(), String> {
-    let mut queue = state.queue.lock().unwrap();
-    if queue
-        .jobs
-        .iter()
-        .any(|j| matches!(j.status, Status::Downloading | Status::Processing))
-    {
-        return Err("Cancel the current download before quitting. You can close the panel while it finishes.".into());
+async fn quit_app(app: tauri::AppHandle, state: State<'_, Arc<Engine>>) -> Result<(), String> {
+    let stopping = {
+        let mut queue = state.queue.lock().unwrap();
+        let active = queue
+            .jobs
+            .iter()
+            .find(|j| matches!(j.status, Status::Downloading | Status::Processing))
+            .map(|j| j.id.clone());
+        #[cfg(not(windows))]
+        if active.is_some() {
+            return Err(
+                "Cancel the download before quitting, or close the panel to keep it running."
+                    .into(),
+            );
+        }
+        if state.closing.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let previous = queue.paused;
+        queue.paused = queue.has_work();
+        if let Err(error) = state.save(&queue) {
+            queue.paused = previous;
+            return Err(error);
+        }
+        state.closing.store(true, Ordering::Release);
+        *state.lookup.lock().unwrap() = None;
+        if let Some(id) = active {
+            *state.cancel.lock().unwrap() = Some(id);
+            true
+        } else {
+            false
+        }
+    };
+    if stopping {
+        state.stopped.notified().await;
     }
-    queue.paused = queue.jobs.iter().any(|job| job.status == Status::Queued);
-    state.save(&queue)?;
     app.exit(0);
     Ok(())
+}
+
+#[tauri::command]
+fn window_action(app: tauri::AppHandle, action: String) -> Result<bool, String> {
+    #[cfg(windows)]
+    return windows::action(&app, &action).map_err(|e| e.to_string());
+    #[cfg(not(windows))]
+    {
+        let _ = (app, action);
+        Ok(false)
+    }
 }
 
 fn main() {
@@ -406,12 +451,8 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             #[cfg(target_os = "macos")]
             macos::show(app);
-            #[cfg(not(target_os = "macos"))]
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
+            #[cfg(windows)]
+            windows::restore(app);
         }))
         .setup(|app| {
             let state = Engine::load(app.path().app_data_dir()?.join("queue.json"))
@@ -422,6 +463,8 @@ fn main() {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
                 macos::install(app.handle())?;
             }
+            #[cfg(windows)]
+            windows::install(app.handle())?;
             let dependency_handle = app.handle().clone();
             let dependency_state = state.clone();
             tauri::async_runtime::spawn(async move {
@@ -437,30 +480,12 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            #[cfg(windows)]
+            windows::event(window, event);
+            #[cfg(target_os = "macos")]
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                #[cfg(target_os = "macos")]
-                {
-                    api.prevent_close();
-                    macos::close(window.app_handle());
-                }
-                #[cfg(not(target_os = "macos"))]
-                {
-                    let engine = window.state::<Arc<Engine>>();
-                    if engine
-                        .queue
-                        .lock()
-                        .unwrap()
-                        .jobs
-                        .iter()
-                        .any(|j| matches!(j.status, Status::Downloading | Status::Processing))
-                    {
-                        api.prevent_close();
-                        let _ = window.emit(
-                            "app-error",
-                            "A download is running. Cancel it before closing the app.",
-                        );
-                    }
-                }
+                api.prevent_close();
+                macos::close(window.app_handle());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -475,6 +500,7 @@ fn main() {
             choose_folder,
             reveal_folder,
             dismiss,
+            window_action,
             quit_app
         ])
         .build(tauri::generate_context!())
